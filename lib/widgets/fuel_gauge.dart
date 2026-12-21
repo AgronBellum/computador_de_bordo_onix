@@ -21,8 +21,8 @@ class FuelGauge extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 345),
-      padding: const EdgeInsets.all(18),
+      constraints: const BoxConstraints(minHeight: 390),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [
@@ -44,8 +44,8 @@ class FuelGauge extends StatelessWidget {
       ),
       child: Center(
         child: SizedBox(
-          width: 330,
-          height: 245,
+          width: 390,
+          height: 290,
           child: CustomPaint(
             painter: _FuelArcPainter(percentage: safePercentage),
             child: Center(
@@ -55,14 +55,14 @@ class FuelGauge extends StatelessWidget {
                   const Icon(
                     Icons.local_gas_station,
                     color: Colors.white,
-                    size: 34,
+                    size: 42,
                   ),
                   const SizedBox(height: 8),
                   const Text(
                     'GASOLINA',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 17,
+                    fontSize: 19,
                       letterSpacing: 1,
                     ),
                   ),
@@ -70,7 +70,7 @@ class FuelGauge extends StatelessWidget {
                     '${(safePercentage * 100).toInt()}%',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 70,
+                    fontSize: 82,
                       fontWeight: FontWeight.bold,
                       height: 1.05,
                     ),
@@ -83,7 +83,7 @@ class FuelGauge extends StatelessWidget {
                         'E',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
+                        fontSize: 21,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -94,7 +94,7 @@ class FuelGauge extends StatelessWidget {
                         'F',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
+                        fontSize: 21,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -133,9 +133,9 @@ class FuelGauge extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: List.generate(colors.length, (index) {
         return Container(
-          width: 19,
-          height: 20,
-          margin: const EdgeInsets.symmetric(horizontal: 2),
+          width: 28,
+          height: 28,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
           decoration: BoxDecoration(
             color: colors[index],
             borderRadius: BorderRadius.circular(4),

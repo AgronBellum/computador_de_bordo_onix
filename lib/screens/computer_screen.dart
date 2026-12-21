@@ -60,6 +60,7 @@ class _ComputerScreenState extends State<ComputerScreen>
   String _throttle = '--';
   String _moduleVoltage = '--';
   String _fuelLevel = '--';
+  double? _filteredFuelPercent;
 
   final List<String> _log = [];
   final Set<String> _enabledPidCommands = {};
@@ -101,8 +102,6 @@ class _ComputerScreenState extends State<ComputerScreen>
     '010D',
     '0105',
     '0104',
-    '0111',
-    '0142',
     '012F',
   ];
 
@@ -795,7 +794,7 @@ class _ComputerScreenState extends State<ComputerScreen>
         break;
       case '012F':
         value = _pidValue(bytes, 0x2F, 1);
-        if (value != null) _fuelLevel = _percent(bytes[2]);
+        if (value != null) _updateFilteredFuel(bytes[2] * 100 / 255);
         break;
     }
   }
@@ -820,6 +819,16 @@ class _ComputerScreenState extends State<ComputerScreen>
 
   String _percent(int value) {
     return (value * 100 / 255).toStringAsFixed(1);
+  }
+
+  void _updateFilteredFuel(double rawPercent) {
+    final raw = rawPercent.clamp(0.0, 100.0);
+    final previous = _filteredFuelPercent;
+    final filtered = previous == null
+        ? raw
+        : previous + (raw - previous) * 0.16;
+    _filteredFuelPercent = filtered;
+    _fuelLevel = filtered.toStringAsFixed(1);
   }
 
   bool _hasPositivePidResponse(String response, {String command = '0100'}) {
@@ -1353,7 +1362,8 @@ class _ComputerScreenState extends State<ComputerScreen>
     final compact = constraints.maxWidth < 1100 || constraints.maxHeight < 560;
     final temperatureAccent = _temperatureAccentColor();
     final fuelAccent = _fuelAccentColor();
-    final trip = context.watch<AppProvider>().activeTrip;
+    final provider = context.watch<AppProvider>();
+    final trip = provider.activeTrip;
     final fuelLiters = trip == null
         ? '-- litros'
         : '${trip.remainingFuel.toStringAsFixed(0)} litros';
@@ -1379,7 +1389,10 @@ class _ComputerScreenState extends State<ComputerScreen>
                   load: _load,
                   fuel: _fuelLevel,
                   fuelLiters: fuelLiters,
-                  throttle: _throttle,
+                  instantConsumption: provider.instantConsumption == null
+                      ? '--'
+                      : provider.instantConsumption!.toStringAsFixed(1),
+                  averageConsumption: provider.averageConsumption.toStringAsFixed(1),
                   voltage: _moduleVoltage,
                   temperatureAccent: temperatureAccent,
                   fuelAccent: fuelAccent,
@@ -1527,8 +1540,14 @@ class _ComputerScreenState extends State<ComputerScreen>
             _ComputerNavItem(
               icon: Icons.route,
               label: 'VIAGEM',
-              active: !provider.isCityMode,
+              active: provider.drivingMode == 'trip',
               onTap: () => provider.setDrivingMode('trip'),
+            ),
+            _ComputerNavItem(
+              icon: Icons.auto_graph,
+              label: 'AUTO OBD/GPS',
+              active: provider.isAdaptiveMode,
+              onTap: () => provider.setDrivingMode('adaptive'),
             ),
           ],
         ),
@@ -1561,7 +1580,8 @@ class _ProfessionalGaugePanel extends StatelessWidget {
     required this.load,
     required this.fuel,
     required this.fuelLiters,
-    required this.throttle,
+    required this.instantConsumption,
+    required this.averageConsumption,
     required this.voltage,
     required this.temperatureAccent,
     required this.fuelAccent,
@@ -1575,7 +1595,8 @@ class _ProfessionalGaugePanel extends StatelessWidget {
   final String load;
   final String fuel;
   final String fuelLiters;
-  final String throttle;
+  final String instantConsumption;
+  final String averageConsumption;
   final String voltage;
   final Color temperatureAccent;
   final Color fuelAccent;
@@ -1689,15 +1710,15 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                               SizedBox(height: gap),
                               Expanded(
                                 child: _ProDataCard(
-                                  icon: Icons.speed,
-                                  title: 'Posição do acelerador',
-                                  value: throttle,
-                                  unit: '%',
+                                  icon: Icons.local_gas_station,
+                                  title: 'Consumo',
+                                  value: instantConsumption,
+                                  unit: 'km/L agora',
                                   minLabel: '0',
                                   midLabel: '50',
-                                  maxLabel: '100',
-                                  percent:
-                                      _ProGaugeMath.ratio(throttle, 0, 100),
+                                  maxLabel: '$averageConsumption km/L',
+                                  percent: _ProGaugeMath.ratio(
+                                      instantConsumption, 0, 20),
                                   accent: const Color(0xFF22D7F2),
                                   colors: colors,
                                   phone: phone,

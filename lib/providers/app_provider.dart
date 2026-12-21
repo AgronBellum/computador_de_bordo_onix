@@ -10,6 +10,7 @@ import '../models/trip_model.dart';
 import '../services/audio_alert_service.dart';
 import '../services/database_service.dart';
 import '../services/gps_service.dart';
+import '../services/obd_background_service.dart';
 import '../services/offline_map_service.dart';
 import '../services/offline_voice_service.dart';
 
@@ -85,6 +86,9 @@ class AppProvider extends ChangeNotifier {
   bool _suppressNextGpsConnectedAudio = false;
   bool _gpsStoppedByUser = false;
   double _gpsDistance = 0;
+  double? _lastObdFuelLiters;
+  double? _lastFuelDistanceKm;
+  double? _instantConsumption;
   int _gpsUpdateCount = 0;
   int _smartGpsAutoAttempts = 0;
   int _gpsRawPositionCount = 0;
@@ -307,8 +311,26 @@ class AppProvider extends ChangeNotifier {
   MapDestination? get activeNavigationDestination =>
       _activeNavigationDestination;
   bool get isCityMode => _drivingMode == 'city';
+  bool get isAdaptiveMode => _drivingMode == 'adaptive';
   double get selectedConsumption =>
-      isCityMode ? _cityConsumption : _tripConsumption;
+      isAdaptiveMode ? adaptiveConsumption : (isCityMode ? _cityConsumption : _tripConsumption);
+  double get averageConsumption {
+    final trip = _activeTrip;
+    if (trip != null && trip.distanceTraveled > 0 && trip.fuelConsumedLiters > 0) {
+      final value = trip.distanceTraveled / trip.fuelConsumedLiters;
+      if (value.isFinite && value > 0) return value;
+    }
+    return selectedConsumption;
+  }
+  double? get instantConsumption => _instantConsumption;
+  double get adaptiveConsumption {
+    final trip = _activeTrip;
+    if (trip != null && trip.distanceTraveled >= 1 && trip.fuelConsumedLiters > 0) {
+      final measured = trip.distanceTraveled / trip.fuelConsumedLiters;
+      if (measured.isFinite && measured > 0) return measured;
+    }
+    return _lastConsumption ?? (isCityMode ? _cityConsumption : _tripConsumption);
+  }
   double? get lastRemainingFuel => _lastRemainingFuel;
   double? get lastOdometer => _lastOdometer;
   double? get lastConsumption => _lastConsumption;
@@ -345,7 +367,32 @@ class AppProvider extends ChangeNotifier {
   }
 
   AppProvider() {
+    ObdBackgroundService.instance.addListener(_onObdFuelChanged);
     _init();
+  }
+
+  void _onObdFuelChanged() {
+    final level = double.tryParse(
+      ObdBackgroundService.instance.fuelLevel.replaceAll(',', '.'),
+    );
+    if (level == null || _tankCapacityLiters <= 0) return;
+    final distance = _activeTrip?.distanceTraveled;
+    if (distance == null) return;
+    final liters = _tankCapacityLiters * (level / 100).clamp(0.0, 1.0);
+    final oldLiters = _lastObdFuelLiters;
+    final oldDistance = _lastFuelDistanceKm;
+    _lastObdFuelLiters = liters;
+    _lastFuelDistanceKm = distance;
+    if (oldLiters == null || oldDistance == null) return;
+    final deltaKm = distance - oldDistance;
+    final consumed = oldLiters - liters;
+    if (deltaKm < 0.05 || consumed <= 0.005) return;
+    final value = deltaKm / consumed;
+    if (!value.isFinite || value < 1 || value > 40) return;
+    _instantConsumption = _instantConsumption == null
+        ? value
+        : _instantConsumption! + (value - _instantConsumption!) * 0.25;
+    notifyListeners();
   }
 
   Future<void> _init() async {
@@ -879,7 +926,7 @@ class AppProvider extends ChangeNotifier {
 
   Future<void> setDrivingMode(String mode) async {
     if (_disposed) return;
-    if (mode != 'city' && mode != 'trip') return;
+    if (mode != 'city' && mode != 'trip' && mode != 'adaptive') return;
     if (_drivingMode == mode) return;
 
     _drivingMode = mode;
@@ -890,7 +937,7 @@ class AppProvider extends ChangeNotifier {
     await applySelectedConsumption();
     if (_drivingMode == 'city') {
       await _audio.playCityMode();
-    } else {
+    } else if (_drivingMode == 'trip') {
       await _audio.playTripMode();
     }
     notifyListeners();
@@ -1371,6 +1418,7 @@ class AppProvider extends ChangeNotifier {
         final deltaKm = deltaMeters / 1000;
         final newOdometer = _activeTrip!.currentOdometer + deltaKm;
         _activeTrip!.updateFromGps(newOdometer, lat, lng);
+        _onObdFuelChanged();
 
         _statusMessage = 'GPS: +${deltaKm.toStringAsFixed(3)}km | '
             'Total: ${_activeTrip!.distanceTraveled.toStringAsFixed(1)}km | '
@@ -1781,6 +1829,7 @@ class AppProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    ObdBackgroundService.instance.removeListener(_onObdFuelChanged);
     _startupCareTimer?.cancel();
     _thirtyMinuteTripTimer?.cancel();
     _gpsWatchdogTimer?.cancel();

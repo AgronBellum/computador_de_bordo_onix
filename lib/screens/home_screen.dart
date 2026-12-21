@@ -1116,8 +1116,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _NavItem(
               icon: Icons.route,
               label: 'VIAGEM',
-              active: !provider.isCityMode,
+              active: provider.drivingMode == 'trip',
               onTap: () => provider.setDrivingMode('trip'),
+            ),
+            _NavItem(
+              icon: Icons.auto_graph,
+              label: 'AUTO OBD/GPS',
+              active: provider.isAdaptiveMode,
+              onTap: () => provider.setDrivingMode('adaptive'),
             ),
           ],
         ),

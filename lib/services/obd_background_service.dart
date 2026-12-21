@@ -29,6 +29,7 @@ class ObdBackgroundService extends ChangeNotifier {
   String _throttle = '--';
   String _moduleVoltage = '--';
   String _fuelLevel = '--';
+  double? _filteredFuelPercent;
   String _lastResponse = '--';
 
   static const List<String> _startupSequence = ['ATSP6', '0100'];
@@ -37,8 +38,6 @@ class ObdBackgroundService extends ChangeNotifier {
     '010D',
     '0105',
     '0104',
-    '0111',
-    '0142',
     '012F',
   ];
 
@@ -280,10 +279,22 @@ class ObdBackgroundService extends ChangeNotifier {
         break;
       case '012F':
         if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x2F) {
-          _fuelLevel = (bytes[2] * 100 / 255).toStringAsFixed(1);
+          _updateFilteredFuel(bytes[2] * 100 / 255);
         }
         break;
     }
+  }
+
+  // A boia do tanque oscila com curvas, acelerações e inclinações. O PID 2F
+  // é uma leitura instantânea, então não deve ser exibido diretamente.
+  void _updateFilteredFuel(double rawPercent) {
+    final raw = rawPercent.clamp(0.0, 100.0);
+    final previous = _filteredFuelPercent;
+    final filtered = previous == null
+        ? raw
+        : previous + (raw - previous) * 0.16;
+    _filteredFuelPercent = filtered;
+    _fuelLevel = filtered.toStringAsFixed(1);
   }
 
   List<int> _hexBytes(String response) {
