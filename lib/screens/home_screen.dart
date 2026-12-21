@@ -13,6 +13,7 @@ import '../models/trip_model.dart';
 import '../providers/app_provider.dart';
 import '../services/offline_map_service.dart';
 import '../services/offline_voice_service.dart';
+import '../services/app_update_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -59,10 +60,73 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _placesCacheFuture = _warmPlacesCache();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForAppUpdate());
+    });
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _now = DateTime.now());
     });
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (!mounted) return;
+    final update = await AppUpdateService.instance.checkForUpdate();
+    if (!mounted || update == null) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Atualização disponível'),
+        content: Text(
+          'A versão ${update.version} do computador de bordo está disponível. '
+          'Deseja baixar e instalar agora?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Depois'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await _downloadAndInstallUpdate(update);
+            },
+            child: const Text('Atualizar agora'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _downloadAndInstallUpdate(AppUpdateInfo update) async {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(width: 22, height: 22, child: CircularProgressIndicator()),
+            SizedBox(width: 16),
+            Expanded(child: Text('Baixando atualização...')),
+          ],
+        ),
+      ),
+    );
+    try {
+      await AppUpdateService.instance.downloadAndInstall(update);
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    } catch (error) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Não foi possível atualizar: $error')),
+        );
+      }
+    }
   }
 
   @override
