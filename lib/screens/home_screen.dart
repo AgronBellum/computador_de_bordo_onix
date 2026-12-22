@@ -890,6 +890,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await closeDialog();
       await Future<void>.delayed(const Duration(milliseconds: 80));
       debugPrint('[VoiceAssistant] dispatch provider command="$command"');
+      final routeRequest = await provider.prepareVoiceRouteCommand(command);
+      if (routeRequest != null) {
+        final approximateNote = routeRequest.approximate
+            ? '\n\nO número será aproximado na rua porque ele não está cadastrado no mapa offline.'
+            : '';
+        try {
+          await _nativeChannel.invokeMethod<void>('speakText', {
+            'text':
+                'Encontrei ${routeRequest.destination.name}. Deseja abrir o mapa e iniciar a rota?',
+          });
+        } catch (error) {
+          debugPrint('[VoiceAssistant] TTS unavailable: $error');
+        }
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Abrir rota no mapa?'),
+            content: Text(
+              '${routeRequest.destination.name}\n\n'
+              'Cidade considerada: ${routeRequest.city}.$approximateNote',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('CANCELAR'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                icon: const Icon(Icons.map_outlined),
+                label: const Text('ABRIR MAPA'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true && mounted) {
+          final activated = await provider.activateVoiceRoute(routeRequest);
+          if (activated && mounted) {
+            await Navigator.pushNamed(context, '/offlineMap');
+          }
+        }
+        return;
+      }
       await provider.answerVoiceAssistantCommand(command);
     }
 
@@ -2818,19 +2862,34 @@ class _RouteManeuverInstruction {
     var metersAhead = 0.0;
     var previous = startPoint;
 
-    for (var i = segmentStart + 1; i < points.length - 1; i++) {
+    for (var i = segmentStart + 2; i < points.length - 2; i++) {
       final vertex = points[i];
       metersAhead += _distanceMeters(previous, vertex);
 
+      if (metersAhead < 18) {
+        previous = vertex;
+        continue;
+      }
+
       final bearingIn = _bearingDegrees(
-        i == segmentStart + 1 ? startPoint : points[i - 1],
+        i == segmentStart + 2 ? startPoint : points[i - 1],
         vertex,
       );
       final bearingOut = _bearingDegrees(vertex, points[i + 1]);
       final delta = _angleDelta(bearingIn, bearingOut);
       final absDelta = delta.abs();
 
-      if (absDelta >= 30) {
+      if (absDelta >= 32 && _looksLikeRoundabout(points, i)) {
+        return _RouteManeuverInstruction(
+          title: 'Entre na rotatória',
+          detail: 'em ${_formatRouteDistance(metersAhead)}',
+          distanceLabel: _formatRouteDistance(metersAhead),
+          icon: Icons.roundabout_right,
+          color: const Color(0xFFFFC857),
+        );
+      }
+
+      if (absDelta >= 32) {
         final right = delta > 0;
         return _RouteManeuverInstruction(
           title: right ? 'Vire a direita' : 'Vire a esquerda',
@@ -2841,7 +2900,7 @@ class _RouteManeuverInstruction {
         );
       }
 
-      if (absDelta >= 17) {
+      if (absDelta >= 22) {
         final right = delta > 0;
         return _RouteManeuverInstruction(
           title: right ? 'Curva a direita' : 'Curva a esquerda',
@@ -2853,10 +2912,25 @@ class _RouteManeuverInstruction {
       }
 
       previous = vertex;
-      if (metersAhead > 3200) break;
+      if (metersAhead > 2500) break;
     }
 
     return null;
+  }
+
+  static bool _looksLikeRoundabout(List<Offset> points, int centerIndex) {
+    var turns = 0;
+    var traveled = 0.0;
+    for (var i = centerIndex;
+        i < math.min(points.length - 2, centerIndex + 6);
+        i++) {
+      final incoming = _bearingDegrees(points[i], points[i + 1]);
+      final outgoing = _bearingDegrees(points[i + 1], points[i + 2]);
+      if (_angleDelta(incoming, outgoing).abs() >= 32) turns++;
+      traveled += _distanceMeters(points[i], points[i + 1]);
+      if (traveled > 85) break;
+    }
+    return turns >= 3 && traveled <= 85;
   }
 
   static int _nearestRouteIndex(List<Offset> points, Offset origin) {
@@ -3255,13 +3329,13 @@ class _CockpitTurnCue {
 
     var traveled = 0.0;
     var previousBearing = _bearingDegrees(points[0], points[1]);
-    for (var i = 1; i < points.length - 1; i++) {
+    for (var i = 2; i < points.length - 2; i++) {
       traveled += _distanceMeters(points[i - 1], points[i]);
       if (traveled > 145) break;
 
       final nextBearing = _bearingDegrees(points[i], points[i + 1]);
       final delta = _angleDelta(previousBearing, nextBearing);
-      if (delta.abs() >= 24) {
+      if (traveled >= 18 && delta.abs() >= 30) {
         return _CockpitTurnCue(
           direction: delta > 0 ? 1 : -1,
           distanceMeters: traveled,
@@ -3997,7 +4071,8 @@ class _PelotasOfflineMapCardState extends State<_PelotasOfflineMapCard>
                       ),
                     ),
                   if (showLocalMap)
-                    Center(
+                    Align(
+                      alignment: const Alignment(0, 0.62),
                       child: FractionallySizedBox(
                         widthFactor: 0.36,
                         heightFactor: 0.32,
@@ -4353,7 +4428,7 @@ class _PelotasMapPainter extends CustomPainter {
   }
 
   List<Offset> _routePointsFromCar(List<Offset> points) {
-    final car = _viewCenter;
+    final car = _hasGps ? Offset(longitude!, latitude!) : _viewCenter;
     var nearestIndex = 0;
     var nearestMeters = double.infinity;
     for (var i = 0; i < points.length; i++) {
@@ -4386,7 +4461,10 @@ class _PelotasMapPainter extends CustomPainter {
   }
 
   void _drawVehicle(Canvas canvas, Size size) {
-    final point = _project(_viewCenter, size);
+    final point = _project(
+      _hasGps ? Offset(longitude!, latitude!) : _viewCenter,
+      size,
+    );
     final color =
         active && _hasGps ? _HomeScreenState._green : _HomeScreenState._blue;
     final radius = active && _hasGps ? 13.0 : 10.0;
@@ -4500,7 +4578,19 @@ class _PelotasMapPainter extends CustomPainter {
   }
 
   Offset get _viewCenter {
-    if (_hasGps) return Offset(longitude!, latitude!);
+    if (_hasGps) {
+      final latitudeValue = latitude!;
+      final headingRadians = (heading ?? 0) * math.pi / 180;
+      final forwardLatitude = _latitudeSpan * 0.22 * math.cos(headingRadians);
+      final cosLat =
+          math.cos(latitudeValue * math.pi / 180).abs().clamp(0.25, 1.0);
+      final forwardLongitude =
+          _latitudeSpan * 0.22 * math.sin(headingRadians) / cosLat;
+      return Offset(
+        longitude! + forwardLongitude,
+        latitudeValue + forwardLatitude,
+      );
+    }
     return data.center;
   }
 

@@ -3,7 +3,7 @@ description: App de multimidia para carro - calculo de autonomia com GPS offline
 
 publish_to: 'none'
 
-version: 1.0.3+4
+version: 1.0.5+6
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -48,5 +48,6 @@ flutter:
     - assets/vosk/
     - assets/maps/pelotas_roads.json
     - assets/maps/rs_sul_region.json
+    - assets/maps/takeout_places.json
 
 

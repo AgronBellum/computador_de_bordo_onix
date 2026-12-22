@@ -34,6 +34,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
   bool _loading = true;
   bool _routing = false;
   bool _autoRerouting = false;
+  bool _switchingMap = false;
   DateTime? _lastRerouteAt;
   String? _message;
   String _searchQuery = '';
@@ -42,6 +43,80 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<SavedMapPlace?> _editFavorite(SavedMapPlace place) async {
+    final nameController = TextEditingController(text: place.name);
+    var category = place.type;
+    final result = await showDialog<SavedMapPlace>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Personalizar favorito'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(labelText: 'Nome do local'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: category,
+                decoration: const InputDecoration(labelText: 'Categoria'),
+                items: const [
+                  DropdownMenuItem(value: 'casa', child: Text('Casa')),
+                  DropdownMenuItem(value: 'trabalho', child: Text('Trabalho')),
+                  DropdownMenuItem(
+                      value: 'rota_importada', child: Text('Rota importada')),
+                  DropdownMenuItem(
+                      value: 'lugar_marcado', child: Text('Lugar marcado')),
+                  DropdownMenuItem(
+                      value: 'lugar_salvo', child: Text('Lugar salvo')),
+                  DropdownMenuItem(value: 'favorito', child: Text('Favorito')),
+                  DropdownMenuItem(value: 'posto', child: Text('Posto')),
+                  DropdownMenuItem(value: 'mercado', child: Text('Mercado')),
+                  DropdownMenuItem(value: 'farmacia', child: Text('Farmácia')),
+                  DropdownMenuItem(
+                      value: 'veterinario', child: Text('Veterinário')),
+                  DropdownMenuItem(
+                      value: 'restaurante', child: Text('Restaurante')),
+                  DropdownMenuItem(value: 'oficina', child: Text('Oficina')),
+                  DropdownMenuItem(value: 'escola', child: Text('Escola')),
+                ],
+                onChanged: (value) {
+                  if (value != null) setDialogState(() => category = value);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('CANCELAR'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final name = nameController.text.trim();
+                if (name.isEmpty) return;
+                Navigator.pop(
+                  dialogContext,
+                  SavedMapPlace(
+                    id: place.id,
+                    name: name,
+                    type: category,
+                    position: place.position,
+                  ),
+                );
+              },
+              child: const Text('SALVAR'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    return result;
   }
 
   @override
@@ -65,12 +140,63 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         _viewCenter = map.center;
         _loading = false;
       });
+      unawaited(_service.ensureMapsForPlaces(map, places));
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _message = 'Não foi possível carregar o mapa offline';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _switchMapIfNeeded(AppProvider provider, Offset origin) async {
+    if (_switchingMap) return;
+    final current = _map;
+    if (current == null || _service.mapContains(current, origin)) return;
+
+    _switchingMap = true;
+    try {
+      final currentPath = await _service.currentMapPath();
+      final maps = await _service.downloadedMaps();
+      for (final entry in maps) {
+        if (entry.path == currentPath) continue;
+        final candidate = await _service.loadMap(entry.path);
+        if (!_service.mapContains(candidate, origin)) continue;
+
+        final calculator = OfflineRouteCalculator(candidate);
+        OfflineRoute? route;
+        final destination = _destination;
+        if (destination != null &&
+            _service.mapContains(candidate, destination.position)) {
+          route = calculator.calculate(origin, destination.position);
+        }
+        await _service.setCurrentMap(entry.path);
+        if (!mounted) return;
+        setState(() {
+          _map = candidate;
+          _calculator = calculator;
+          _route = route;
+          _viewCenter = origin;
+          _followCar = true;
+          _message = 'Mapa alterado automaticamente: ${candidate.name}';
+        });
+        if (route != null && destination != null) {
+          provider.setActiveNavigationRoute(
+            route: route,
+            destination: destination,
+            map: candidate,
+            calculator: calculator,
+          );
+        } else {
+          provider.clearActiveNavigationRoute();
+        }
+        return;
+      }
+    } catch (error) {
+      debugPrint('[OfflineMap] automatic map switch failed: $error');
+    } finally {
+      _switchingMap = false;
     }
   }
 
@@ -676,6 +802,16 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         return 'Supermercado';
       case 'cidade':
         return 'Cidade';
+      case 'rota_importada':
+        return 'Rota importada';
+      case 'pet_shop':
+        return 'Pet shop';
+      case 'turismo':
+        return 'Ponto turístico';
+      case 'camping':
+        return 'Camping';
+      case 'loja':
+        return 'Loja';
       case 'rua':
         return 'Rua';
       default:
@@ -825,6 +961,16 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         return Icons.school;
       case 'endereco':
         return Icons.location_on;
+      case 'rota_importada':
+        return Icons.route;
+      case 'pet_shop':
+        return Icons.pets;
+      case 'turismo':
+        return Icons.attractions;
+      case 'camping':
+        return Icons.park;
+      case 'loja':
+        return Icons.storefront;
       default:
         return Icons.place;
     }
@@ -926,6 +1072,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
 
   Future<void> _showFavorites(AppProvider provider) async {
     var favorites = [..._places];
+    var selectedCategory = 'Todos';
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -964,7 +1111,39 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        if (favorites.isEmpty)
+                        SizedBox(
+                          height: 38,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              'Todos',
+                              'casa',
+                              'trabalho',
+                              'rota_importada',
+                              'lugar_marcado',
+                              'lugar_salvo',
+                              'favorito',
+                            ].map((category) {
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(_labelForKind(category)),
+                                  selected: selectedCategory == category,
+                                  onSelected: (_) {
+                                    setSheetState(
+                                        () => selectedCategory = category);
+                                  },
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (favorites
+                            .where((item) =>
+                                selectedCategory == 'Todos' ||
+                                item.type == selectedCategory)
+                            .isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 20),
                             child: Text(
@@ -976,13 +1155,22 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                           Flexible(
                             child: ListView.separated(
                               shrinkWrap: true,
-                              itemCount: favorites.length,
+                              itemCount: favorites
+                                  .where((item) =>
+                                      selectedCategory == 'Todos' ||
+                                      item.type == selectedCategory)
+                                  .length,
                               separatorBuilder: (_, __) => Divider(
                                 height: 1,
                                 color: colors.border,
                               ),
                               itemBuilder: (context, index) {
-                                final place = favorites[index];
+                                final visibleFavorites = favorites
+                                    .where((item) =>
+                                        selectedCategory == 'Todos' ||
+                                        item.type == selectedCategory)
+                                    .toList();
+                                final place = visibleFavorites[index];
                                 return ListTile(
                                   contentPadding: EdgeInsets.zero,
                                   leading: Icon(
@@ -1004,21 +1192,47 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                                       color: colors.secondaryText,
                                     ),
                                   ),
-                                  trailing: IconButton(
-                                    tooltip: 'Excluir favorito',
-                                    icon: Icon(
-                                      Icons.delete_outline,
-                                      color: colors.warning,
-                                    ),
-                                    onPressed: () async {
-                                      await _service.deletePlace(place.id);
-                                      favorites = favorites
-                                          .where((item) => item.id != place.id)
-                                          .toList();
-                                      if (!mounted) return;
-                                      setState(() => _places = [...favorites]);
-                                      setSheetState(() {});
-                                    },
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: 'Editar favorito',
+                                        icon: Icon(Icons.edit_outlined,
+                                            color: colors.blue),
+                                        onPressed: () async {
+                                          final edited =
+                                              await _editFavorite(place);
+                                          if (edited == null) return;
+                                          await _service.savePlace(edited);
+                                          favorites = favorites
+                                              .map((item) =>
+                                                  item.id == edited.id
+                                                      ? edited
+                                                      : item)
+                                              .toList();
+                                          if (!mounted) return;
+                                          setState(
+                                              () => _places = [...favorites]);
+                                          setSheetState(() {});
+                                        },
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Excluir favorito',
+                                        icon: Icon(Icons.delete_outline,
+                                            color: colors.warning),
+                                        onPressed: () async {
+                                          await _service.deletePlace(place.id);
+                                          favorites = favorites
+                                              .where(
+                                                  (item) => item.id != place.id)
+                                              .toList();
+                                          if (!mounted) return;
+                                          setState(
+                                              () => _places = [...favorites]);
+                                          setSheetState(() {});
+                                        },
+                                      ),
+                                    ],
                                   ),
                                   onTap: () {
                                     Navigator.pop(sheetContext);
@@ -1062,6 +1276,11 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         _maybeReroute(provider, origin);
       });
     }
+    if (map != null && origin != null && !_switchingMap) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _switchMapIfNeeded(provider, origin);
+      });
+    }
 
     return Scaffold(
       body: _loading || map == null
@@ -1091,6 +1310,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                                 painter: _FullscreenMapPainter(
                                   map: map,
                                   pointsOfInterest: visiblePois,
+                                  savedPlaces: _places,
                                   origin: origin,
                                   viewCenter: _effectiveCenter(origin),
                                   viewLatSpan: _viewLatSpan,
@@ -2024,6 +2244,7 @@ class _FullscreenMapPainter extends CustomPainter {
   const _FullscreenMapPainter({
     required this.map,
     required this.pointsOfInterest,
+    required this.savedPlaces,
     required this.origin,
     required this.viewCenter,
     required this.viewLatSpan,
@@ -2038,6 +2259,7 @@ class _FullscreenMapPainter extends CustomPainter {
 
   final OfflineMapData map;
   final List<MapPoi> pointsOfInterest;
+  final List<SavedMapPlace> savedPlaces;
   final Offset? origin;
   final Offset viewCenter;
   final double viewLatSpan;
@@ -2059,6 +2281,7 @@ class _FullscreenMapPainter extends CustomPainter {
 
     _drawRoads(canvas, size);
     _drawPois(canvas, size);
+    _drawSavedPlaces(canvas, size);
     _drawRoute(canvas, size);
     _drawMarker(canvas, size, destination, const Color(0xFF39D8B6), 9);
     if (showVehicle) {
@@ -2146,6 +2369,58 @@ class _FullscreenMapPainter extends CustomPainter {
     }
   }
 
+  void _drawSavedPlaces(Canvas canvas, Size size) {
+    final visibleRect = (Offset.zero & size).inflate(30);
+    for (final place in savedPlaces) {
+      final point = _project(place.position, size);
+      if (!visibleRect.contains(point)) continue;
+      _drawSavedPlacePin(canvas, point, place.type);
+    }
+  }
+
+  void _drawSavedPlacePin(Canvas canvas, Offset center, String kind) {
+    final color = _savedPlaceColor(kind);
+    final pinCenter = center - const Offset(0, 7);
+    final path = Path()
+      ..moveTo(center.dx, center.dy + 9)
+      ..lineTo(center.dx - 8, center.dy - 2)
+      ..quadraticBezierTo(
+          center.dx - 9, center.dy - 12, center.dx, center.dy - 14)
+      ..quadraticBezierTo(
+          center.dx + 9, center.dy - 12, center.dx + 8, center.dy - 2)
+      ..close();
+    canvas.drawShadow(path, Colors.black, 3, true);
+    canvas.drawPath(path, Paint()..color = color);
+    final icon = _poiIcon(kind);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+            fontFamily: icon.fontFamily, color: Colors.white, fontSize: 11),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    painter.paint(
+        canvas, pinCenter - Offset(painter.width / 2, painter.height / 2));
+  }
+
+  Color _savedPlaceColor(String kind) {
+    switch (kind) {
+      case 'casa':
+        return const Color(0xFF35D07F);
+      case 'trabalho':
+        return const Color(0xFF5DA9FF);
+      case 'rota_importada':
+        return const Color(0xFFFFB74D);
+      case 'lugar_marcado':
+        return const Color(0xFFE879F9);
+      case 'lugar_salvo':
+        return const Color(0xFF22D3EE);
+      default:
+        return const Color(0xFFFFD166);
+    }
+  }
+
   void _drawPoiIcon(Canvas canvas, Offset center, String kind) {
     final color = _poiColor(kind);
     canvas.drawCircle(
@@ -2207,6 +2482,23 @@ class _FullscreenMapPainter extends CustomPainter {
         return Icons.school;
       case 'endereco':
         return Icons.location_on;
+      case 'casa':
+        return Icons.home;
+      case 'trabalho':
+        return Icons.work;
+      case 'rota_importada':
+        return Icons.route;
+      case 'lugar_marcado':
+      case 'lugar_salvo':
+        return Icons.star;
+      case 'pet_shop':
+        return Icons.pets;
+      case 'turismo':
+        return Icons.attractions;
+      case 'camping':
+        return Icons.park;
+      case 'loja':
+        return Icons.storefront;
       default:
         return Icons.place;
     }
@@ -2214,6 +2506,14 @@ class _FullscreenMapPainter extends CustomPainter {
 
   Color _poiColor(String kind) {
     switch (kind) {
+      case 'pet_shop':
+        return const Color(0xFFFF8A65);
+      case 'turismo':
+        return const Color(0xFFBA68C8);
+      case 'camping':
+        return const Color(0xFF66BB6A);
+      case 'loja':
+        return const Color(0xFF42A5F5);
       case 'farmacia':
         return const Color(0xFFF0C56A);
       case 'supermercado':

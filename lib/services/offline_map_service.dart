@@ -42,6 +42,8 @@ class OfflineRouteCalculator {
 
 class OfflineMapService {
   static const _placesKey = 'offline_map_places';
+  static const _takeoutImportKey = 'takeout_places_imported_v1';
+  static const _coverageAttemptKey = 'takeout_map_coverage_attempted_v1';
   static const _currentMapKey = 'offline_map_current_file';
   static const bundledPelotasPath = 'asset:pelotas';
   static const bundledRegionalPath = 'asset:rs_sul';
@@ -50,6 +52,15 @@ class OfflineMapService {
     final prefs = await SharedPreferences.getInstance();
     final filePath = prefs.getString(_currentMapKey) ?? bundledRegionalPath;
 
+    return loadMap(filePath);
+  }
+
+  Future<String> currentMapPath() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_currentMapKey) ?? bundledRegionalPath;
+  }
+
+  Future<OfflineMapData> loadMap(String filePath) async {
     if (filePath != bundledPelotasPath &&
         filePath != bundledRegionalPath &&
         await File(filePath).exists()) {
@@ -58,6 +69,10 @@ class OfflineMapService {
     }
 
     return loadBundledRegional();
+  }
+
+  bool mapContains(OfflineMapData map, Offset position) {
+    return _insideBounds(position, map.bounds);
   }
 
   Future<OfflineMapData> loadBundledPelotas() async {
@@ -73,12 +88,36 @@ class OfflineMapService {
   Future<List<SavedMapPlace>> loadPlaces() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_placesKey);
-    if (raw == null || raw.isEmpty) return [];
+    var places = raw == null || raw.isEmpty
+        ? <SavedMapPlace>[]
+        : (jsonDecode(raw) as List)
+            .map((item) => SavedMapPlace.fromJson(item as Map<String, dynamic>))
+            .toList();
+    if (prefs.getBool(_takeoutImportKey) != true) {
+      places = await _importTakeoutPlaces(prefs, places);
+    }
+    return places;
+  }
 
-    final list = jsonDecode(raw) as List;
-    return list
-        .map((item) => SavedMapPlace.fromJson(item as Map<String, dynamic>))
-        .toList();
+  Future<List<SavedMapPlace>> _importTakeoutPlaces(
+    SharedPreferences prefs,
+    List<SavedMapPlace> current,
+  ) async {
+    try {
+      final text =
+          await rootBundle.loadString('assets/maps/takeout_places.json');
+      final imported = (jsonDecode(text) as List)
+          .map((item) => SavedMapPlace.fromJson(item as Map<String, dynamic>));
+      final merged = [...current];
+      for (final place in imported) {
+        if (!merged.any((item) => item.id == place.id)) merged.add(place);
+      }
+      await _savePlaces(merged);
+      await prefs.setBool(_takeoutImportKey, true);
+      return merged;
+    } catch (_) {
+      return current;
+    }
   }
 
   Future<void> savePlace(SavedMapPlace place) async {
@@ -165,7 +204,10 @@ class OfflineMapService {
     await prefs.setString(_currentMapKey, path);
   }
 
-  Future<OfflineMapData> downloadCityMap(String cityQuery) async {
+  Future<OfflineMapData> downloadCityMap(
+    String cityQuery, {
+    bool activate = true,
+  }) async {
     final trimmed = cityQuery.trim();
     if (trimmed.isEmpty) {
       throw const FormatException('Informe o nome da cidade');
@@ -189,10 +231,71 @@ class OfflineMapService {
     await tempFile.writeAsString(jsonEncode(map.toJson()));
     await tempFile.rename(file.path);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_currentMapKey, file.path);
+    if (activate) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_currentMapKey, file.path);
+    }
 
     return map;
+  }
+
+  /// Baixa, em segundo plano, cidades dos favoritos que estejam fora do mapa
+  /// atualmente disponível. O mapa atual nunca é trocado automaticamente.
+  Future<void> ensureMapsForPlaces(
+    OfflineMapData currentMap,
+    List<SavedMapPlace> places,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_coverageAttemptKey) == true) return;
+
+    try {
+      final outside = places
+          .where((place) => !_insideBounds(place.position, currentMap.bounds))
+          .take(12)
+          .toList();
+      final cityNames = <String>{};
+      for (final place in outside) {
+        final city = await _reverseCity(place.position);
+        if (city != null) cityNames.add(city);
+        if (cityNames.length >= 3) break;
+      }
+
+      for (final city in cityNames) {
+        try {
+          await downloadCityMap('$city, RS, Brasil', activate: false);
+        } catch (_) {
+          // Um mapa que não responder não impede os demais nem o mapa atual.
+        }
+      }
+      await prefs.setBool(_coverageAttemptKey, true);
+    } catch (_) {
+      // Mantém a tentativa pendente para a próxima abertura do mapa.
+    }
+  }
+
+  bool _insideBounds(Offset position, List<double> bounds) {
+    if (bounds.length < 4) return false;
+    return position.dy >= bounds[0] &&
+        position.dy <= bounds[2] &&
+        position.dx >= bounds[1] &&
+        position.dx <= bounds[3];
+  }
+
+  Future<String?> _reverseCity(Offset position) async {
+    final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
+      'format': 'jsonv2',
+      'lat': position.dy.toString(),
+      'lon': position.dx.toString(),
+      'zoom': '10',
+      'addressdetails': '1',
+    });
+    final json = await _getJson(uri) as Map<String, dynamic>;
+    final address = json['address'] as Map<String, dynamic>?;
+    final city = address?['city'] ??
+        address?['town'] ??
+        address?['municipality'] ??
+        address?['village'];
+    return city is String && city.trim().isNotEmpty ? city.trim() : null;
   }
 
   Future<List<MapSearchOption>> searchCountries(String query) async {
@@ -330,6 +433,8 @@ class OfflineMapService {
   nwr["shop"~"supermarket|bakery|car_repair"]($south,$west,$north,$east);
   nwr["healthcare"]($south,$west,$north,$east);
   nwr["addr:housenumber"]($south,$west,$north,$east);
+  nwr["tourism"~"attraction|museum|viewpoint|camp_site|caravan_site|picnic_site|information|zoo|theme_park|hotel|guest_house"]($south,$west,$north,$east);
+  nwr["shop"~"pet|convenience|department_store|mall|clothes|hardware|electronics|doityourself|sports|shoes|supermarket|bakery|car_repair"]($south,$west,$north,$east);
   way["amenity"="fuel"]($south,$west,$north,$east);
   way["amenity"="pharmacy"]($south,$west,$north,$east);
   way["shop"="supermarket"]($south,$west,$north,$east);
@@ -516,6 +621,7 @@ out skel qt;
     final amenity = (tags['amenity'] as String?)?.toLowerCase();
     final shop = (tags['shop'] as String?)?.toLowerCase();
     final healthcare = (tags['healthcare'] as String?)?.toLowerCase();
+    final tourism = (tags['tourism'] as String?)?.toLowerCase();
 
     if (amenity == 'pharmacy') return 'farmacia';
     if (amenity == 'veterinary' || healthcare == 'veterinary') {
@@ -529,6 +635,10 @@ out skel qt;
     if (amenity == 'school') return 'escola';
     if (amenity == 'car_repair' || shop == 'car_repair') return 'oficina';
     if (shop == 'supermarket') return 'supermercado';
+    if (shop == 'pet') return 'pet_shop';
+    if (shop != null) return 'loja';
+    if (tourism == 'camp_site' || tourism == 'caravan_site') return 'camping';
+    if (tourism != null) return 'turismo';
     if (amenity == 'fuel') return 'posto';
     return null;
   }
@@ -551,6 +661,14 @@ out skel qt;
         return 'Oficina';
       case 'supermercado':
         return 'Supermercado';
+      case 'pet_shop':
+        return 'Pet shop';
+      case 'loja':
+        return 'Loja';
+      case 'turismo':
+        return 'Ponto turístico';
+      case 'camping':
+        return 'Camping';
       default:
         return 'Local';
     }

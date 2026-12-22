@@ -46,6 +46,20 @@ class _VoiceNavigationDestination {
   }
 }
 
+class VoiceRouteRequest {
+  const VoiceRouteRequest({
+    required this.destination,
+    required this.map,
+    required this.city,
+    required this.approximate,
+  });
+
+  final MapDestination destination;
+  final OfflineMapData map;
+  final String city;
+  final bool approximate;
+}
+
 class VoiceAssistantDestinationSetting {
   const VoiceAssistantDestinationSetting({
     required this.id,
@@ -742,6 +756,185 @@ class AppProvider extends ChangeNotifier {
         );
         return;
     }
+  }
+
+  Future<VoiceRouteRequest?> prepareVoiceRouteCommand(String command) async {
+    if (_disposed) return null;
+    final normalized = _normalizeVoiceCommand(command);
+    final query = _extractVoiceRouteQuery(normalized);
+    if (query == null || query.length < 3) return null;
+
+    try {
+      final map = await _mapService.loadCurrentMap();
+      final origin = await _currentNavigationOrigin();
+      final city = _navigationCityName(map, origin);
+      final places = await _mapService.loadPlaces();
+      final destination = _findOfflineVoiceDestination(
+        query,
+        map,
+        places,
+        city,
+      );
+      if (destination == null) return null;
+
+      final hasExactAddress = destination.kind != 'endereco' ||
+          map.pointsOfInterest.any(
+            (poi) =>
+                poi.position == destination.position &&
+                poi.address != null &&
+                poi.address!.isNotEmpty,
+          );
+      return VoiceRouteRequest(
+        destination: destination,
+        map: map,
+        city: city,
+        approximate: !hasExactAddress,
+      );
+    } catch (error) {
+      debugPrint('[VoiceAssistant] offline address search failed: $error');
+      return null;
+    }
+  }
+
+  Future<bool> activateVoiceRoute(VoiceRouteRequest request) async {
+    if (_disposed) return false;
+    final origin = await _currentNavigationOrigin();
+    if (origin == null) {
+      _statusMessage = 'Aguardando GPS para calcular rota';
+      notifyListeners();
+      return false;
+    }
+
+    final calculator = OfflineRouteCalculator(request.map);
+    final route = calculator.calculate(origin, request.destination.position);
+    if (route == null) {
+      _statusMessage = 'Rota indisponível para ${request.destination.name}';
+      notifyListeners();
+      return false;
+    }
+
+    _activeNavigationRoute = route;
+    _activeNavigationMap = request.map;
+    _activeNavigationCalculator = calculator;
+    _lastNavigationRerouteAt = DateTime.now();
+    _activeNavigationDestination = request.destination;
+    _statusMessage = 'Rota para ${request.destination.name} ativa';
+    notifyListeners();
+    return true;
+  }
+
+  String? _extractVoiceRouteQuery(String normalized) {
+    final patterns = <RegExp>[
+      RegExp(
+          r'^(?:definir|criar|calcular|iniciar)\s+(?:uma\s+)?rota\s*(?:para\s+)?'),
+      RegExp(r'^(?:abrir|mostrar)\s+(?:o\s+)?mapa\s*(?:para\s+)?'),
+      RegExp(r'^(?:ir|navegar|navegue|me leve|vamos)\s+(?:para|ate|até)\s+'),
+      RegExp(r'^rota\s+(?:para\s+)?'),
+    ];
+    for (final pattern in patterns) {
+      if (pattern.hasMatch(normalized)) {
+        return normalized.replaceFirst(pattern, '').trim();
+      }
+    }
+    return null;
+  }
+
+  MapDestination? _findOfflineVoiceDestination(
+    String query,
+    OfflineMapData map,
+    List<SavedMapPlace> places,
+    String city,
+  ) {
+    final number = RegExp(r'\b\d+[a-z]?\b').firstMatch(query)?.group(0);
+    final withoutNumber = query
+        .replaceFirst(number ?? '', '')
+        .replaceAll(
+          RegExp(r'\b(rua|r|avenida|av|travessa|tv|estrada|rodovia)\b'),
+          ' ',
+        )
+        .replaceAll(city.toLowerCase(), ' ')
+        .replaceAll('brasil', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (withoutNumber.isEmpty) return null;
+    final tokens = withoutNumber.split(' ').where((token) => token.length > 1);
+
+    bool matches(String value) {
+      final haystack = _normalizeVoiceCommand(value);
+      return tokens.every(haystack.contains);
+    }
+
+    for (final place in places) {
+      if (matches('${place.name} ${place.type}')) {
+        return MapDestination(
+          name: place.name,
+          position: place.position,
+          kind: place.type,
+        );
+      }
+    }
+
+    var bestPoiScore = 0;
+    MapPoi? bestPoi;
+    for (final poi in map.pointsOfInterest) {
+      final haystack =
+          '${poi.name} ${poi.brand ?? ''} ${poi.address ?? ''} ${poi.kind}';
+      if (!matches(haystack)) continue;
+      final score = (poi.address?.contains(number ?? '') ?? false) ? 20 : 10;
+      if (score > bestPoiScore) {
+        bestPoiScore = score;
+        bestPoi = poi;
+      }
+    }
+    if (bestPoi != null) {
+      return MapDestination(
+        name: bestPoi.address == null
+            ? bestPoi.name
+            : '${bestPoi.name} • ${bestPoi.address}',
+        position: bestPoi.position,
+        kind: bestPoi.kind,
+      );
+    }
+
+    for (final road in map.roads) {
+      final roadName = road.name?.trim();
+      if (roadName == null || road.points.isEmpty || !matches(roadName)) {
+        continue;
+      }
+      return MapDestination(
+        name: number == null ? '$roadName, $city' : '$roadName, $number, $city',
+        position: road.points[road.points.length ~/ 2],
+        kind: 'endereco',
+      );
+    }
+    return null;
+  }
+
+  String _navigationCityName(OfflineMapData map, Offset? origin) {
+    final mapName = map.name.trim();
+    if (origin == null) return mapName;
+    const cities = <Map<String, dynamic>>[
+      {'name': 'Pelotas', 'lat': -31.7654, 'lon': -52.3376},
+      {'name': 'Rio Grande', 'lat': -32.0350, 'lon': -52.0986},
+      {'name': 'São Lourenço do Sul', 'lat': -31.3653, 'lon': -51.9784},
+      {'name': 'Canguçu', 'lat': -31.3950, 'lon': -52.6756},
+      {'name': 'Capão do Leão', 'lat': -31.7645, 'lon': -52.4836},
+    ];
+    var nearest = mapName;
+    var nearestMeters = double.infinity;
+    for (final city in cities) {
+      final meters = Geolocator.distanceBetween(
+        origin.dy,
+        origin.dx,
+        city['lat'] as double,
+        city['lon'] as double,
+      );
+      if (meters < nearestMeters) {
+        nearestMeters = meters;
+        nearest = city['name'] as String;
+      }
+    }
+    return nearestMeters <= 45000 ? nearest : mapName;
   }
 
   Future<bool> _tryActivateVoiceNavigation(String normalized) async {

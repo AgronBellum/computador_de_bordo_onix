@@ -31,6 +31,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import android.view.KeyEvent
 import android.media.AudioManager
+import android.speech.tts.TextToSpeech
 
 class MainActivity : FlutterActivity() {
     private val channelName = "onyx_gps/obd_bluetooth"
@@ -45,10 +46,17 @@ class MainActivity : FlutterActivity() {
     private var bleScanCallback: ScanCallback? = null
     private var scanResult: MethodChannel.Result? = null
     private var permissionResult: MethodChannel.Result? = null
+    private var textToSpeech: TextToSpeech? = null
     private val scanDevices = linkedMapOf<String, Map<String, Any?>>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        textToSpeech = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                textToSpeech?.language = Locale("pt", "BR")
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -69,6 +77,14 @@ class MainActivity : FlutterActivity() {
                             result.error("missing_command", "Comando de mídia ausente", null)
                         } else {
                             performMediaCommand(command, result)
+                        }
+                    }
+                    "speakText" -> {
+                        val text = call.argument<String>("text")
+                        if (text.isNullOrBlank()) {
+                            result.error("missing_text", "Texto para voz ausente", null)
+                        } else {
+                            speakText(text, result)
                         }
                     }
                     "installApk" -> {
@@ -181,7 +197,24 @@ class MainActivity : FlutterActivity() {
         unregisterPairingReceiver(pairingReceiver)
         disconnect()
         permissionResult = null
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
+        textToSpeech = null
         super.onDestroy()
+    }
+
+    private fun speakText(text: String, result: MethodChannel.Result) {
+        val tts = textToSpeech
+        if (tts == null) {
+            result.error("tts_unavailable", "Sintetizador de voz indisponível", null)
+            return
+        }
+        val status = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pin_route_confirmation")
+        if (status == TextToSpeech.ERROR) {
+            result.error("tts_failed", "Não foi possível falar o texto", null)
+        } else {
+            result.success(true)
+        }
     }
 
 

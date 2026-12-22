@@ -1,0 +1,212 @@
+[
+  {
+    "id": "takeout_marked_casa",
+    "name": "Casa — Av. Manoel Antônio Peres, 2440, Pelotas",
+    "type": "casa",
+    "lat": -31.7405361,
+    "lon": -52.311921
+  },
+  {
+    "id": "takeout_marked_trabalho",
+    "name": "Trabalho — Rua General Osório, 2025, São Lourenço do Sul",
+    "type": "trabalho",
+    "lat": -31.3691315,
+    "lon": -51.9821213
+  },
+  {
+    "id": "takeout_marked_comunidade_sao_paulo",
+    "name": "Comunidade Evangélica São Paulo",
+    "type": "lugar_marcado",
+    "lat": -31.1230463,
+    "lon": -52.1711394
+  },
+  {
+    "id": "takeout_marked_entrada_agricola",
+    "name": "Entrada Agrícola",
+    "type": "lugar_marcado",
+    "lat": -31.1751682,
+    "lon": -52.0277708
+  },
+  {
+    "id": "takeout_marked_gusmao",
+    "name": "Gusmão",
+    "type": "lugar_marcado",
+    "lat": -31.1928732,
+    "lon": -52.1788174
+  },
+  {
+    "id": "takeout_marked_salao_pinz",
+    "name": "Salão Pinz",
+    "type": "lugar_marcado",
+    "lat": -31.166023,
+    "lon": -52.1036391
+  },
+  {
+    "id": "takeout_marked_santana",
+    "name": "Santana",
+    "type": "lugar_marcado",
+    "lat": -31.3623566,
+    "lon": -52.2064898
+  },
+  {
+    "id": "takeout_marked_picada_ritter",
+    "name": "Picada Ritter, Pelotas",
+    "type": "lugar_marcado",
+    "lat": -31.4856772,
+    "lon": -52.3185475
+  },
+  {
+    "id": "takeout_marked_santa_isabel",
+    "name": "Santa Isabel",
+    "type": "lugar_marcado",
+    "lat": -31.203536,
+    "lon": -52.1094652
+  },
+  {
+    "id": "takeout_marked_boa_esperanca",
+    "name": "Comunidade Evangélica Boa Esperança",
+    "type": "lugar_marcado",
+    "lat": -31.1369973,
+    "lon": -52.282224
+  },
+  {
+    "id": "takeout_marked_butia",
+    "name": "Butiá",
+    "type": "lugar_marcado",
+    "lat": -31.2328585,
+    "lon": -52.14843
+  },
+  {
+    "id": "takeout_marked_com_barranco",
+    "name": "Comunidade Barranco, São Lourenço do Sul",
+    "type": "lugar_marcado",
+    "lat": -31.1448115,
+    "lon": -52.2479915
+  },
+  {
+    "id": "takeout_marked_madre_mia",
+    "name": "Madre Mia — Rua Santa Cruz, 2208, Pelotas",
+    "type": "lugar_marcado",
+    "lat": -31.7678141,
+    "lon": -52.337098
+  },
+  {
+    "id": "takeout_marked_adir_hubner",
+    "name": "Adir Hubner",
+    "type": "lugar_marcado",
+    "lat": -31.1280168,
+    "lon": -52.1786367
+  },
+  {
+    "id": "takeout_marked_igreja_medianeira",
+    "name": "Igreja Nossa Senhora Medianeira",
+    "type": "lugar_marcado",
+    "lat": -31.2149614,
+    "lon": -52.1229021
+  },
+  {
+    "id": "takeout_marked_alzira_wesphal",
+    "name": "Alzira Wesphal",
+    "type": "lugar_marcado",
+    "lat": -31.1358025,
+    "lon": -52.2206612
+  },
+  {
+    "id": "takeout_marked_igreja_terezinha",
+    "name": "Igreja Santa Terezinha",
+    "type": "lugar_marcado",
+    "lat": -31.1025073,
+    "lon": -52.1267638
+  },
+  {
+    "id": "takeout_marked_cristo_redentor",
+    "name": "Comunidade Evangélica Cristo Redentor",
+    "type": "lugar_marcado",
+    "lat": -31.1188336,
+    "lon": -52.1553424
+  },
+  {
+    "id": "takeout_marked_escola_agricola",
+    "name": "Escola Agrícola",
+    "type": "lugar_marcado",
+    "lat": -31.1810515,
+    "lon": -52.0614409
+  },
+  {
+    "id": "takeout_marked_pinheiros",
+    "name": "Comunidade Pinheiros",
+    "type": "lugar_marcado",
+    "lat": -31.1585152,
+    "lon": -52.1707607
+  },
+  {
+    "id": "takeout_marked_pedro_do_som",
+    "name": "Pedro do Som — Av. Sen. Salgado Filho, 628, Pelotas",
+    "type": "lugar_marcado",
+    "lat": -31.7340984,
+    "lon": -52.333505
+  },
+  {
+    "id": "takeout_marked_sesmaria",
+    "name": "Sesmaria São Lucas",
+    "type": "lugar_marcado",
+    "lat": -31.358699,
+    "lon": -52.2823152
+  },
+  {
+    "id": "takeout_marked_prevpel",
+    "name": "Prevpel — Rua Padre Anchieta, 2035, Pelotas",
+    "type": "lugar_marcado",
+    "lat": -31.7676993,
+    "lon": -52.3399499
+  },
+  {
+    "id": "takeout_saved_harmonia",
+    "name": "Comunidade Evangélica Harmonia II",
+    "type": "lugar_salvo",
+    "lat": -31.323859,
+    "lon": -52.3493801
+  },
+  {
+    "id": "takeout_saved_associacao_rural",
+    "name": "Associação Rural de Pelotas — Av. Fernando Osório, 1754",
+    "type": "lugar_salvo",
+    "lat": -31.7351596,
+    "lon": -52.3435022
+  },
+  {
+    "id": "takeout_commute_1",
+    "name": "Destino frequente 1",
+    "type": "rota_importada",
+    "lat": -31.60002,
+    "lon": -52.524599
+  },
+  {
+    "id": "takeout_commute_2",
+    "name": "Destino frequente 2",
+    "type": "rota_importada",
+    "lat": -31.3628833,
+    "lon": -51.9817911
+  },
+  {
+    "id": "takeout_commute_3",
+    "name": "Destino frequente 3",
+    "type": "rota_importada",
+    "lat": -31.2200145,
+    "lon": -52.0949635
+  },
+  {
+    "id": "takeout_commute_4",
+    "name": "Destino frequente 4",
+    "type": "rota_importada",
+    "lat": -30.819283,
+    "lon": -51.694106
+  },
+  {
+    "id": "takeout_commute_5",
+    "name": "Destino frequente 5",
+    "type": "rota_importada",
+    "lat": -31.3984275,
+    "lon": -52.4365487
+  }
+]
