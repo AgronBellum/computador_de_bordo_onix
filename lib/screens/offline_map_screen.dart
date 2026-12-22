@@ -559,7 +559,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
     final currentCenter = _followCar
         ? _effectiveCenter(origin)
         : (_viewCenter ?? _effectiveCenter(origin));
-    final newSpan = (_gestureStartLatSpan / details.scale).clamp(0.003, 0.08);
+    final newSpan = (_gestureStartLatSpan / details.scale).clamp(0.0015, 2.5);
     final lonSpan = _lonSpan(currentCenter, newSpan, size);
     final moved = details.focalPointDelta.distance > 0.2 || details.scale != 1;
 
@@ -585,6 +585,33 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       _viewLatSpan = 0.025;
       _viewCenter = origin;
       _message = null;
+    });
+  }
+
+  void _zoomMap(double factor, Offset? origin) {
+    final center = _effectiveCenter(origin);
+    setState(() {
+      _followCar = false;
+      _viewCenter = center;
+      _viewLatSpan = (_viewLatSpan * factor).clamp(0.0015, 2.5);
+    });
+  }
+
+  void _fitMapToBounds(OfflineMapData map) {
+    if (map.bounds.length < 4) return;
+    final south = map.bounds[0];
+    final west = map.bounds[1];
+    final north = map.bounds[2];
+    final east = map.bounds[3];
+    final latSpan = (north - south).abs();
+    final lonSpan = (east - west).abs();
+    final center = Offset((west + east) / 2, (south + north) / 2);
+    // Acrescenta margem para que a borda do mapa não fique colada na tela.
+    setState(() {
+      _followCar = false;
+      _viewCenter = center;
+      _viewLatSpan = math.max(latSpan * 1.12, lonSpan * 0.72).clamp(0.003, 2.5);
+      _message = 'Visão geral do mapa';
     });
   }
 
@@ -1482,6 +1509,24 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                             _centerOnCar(origin);
                           }
                         },
+                      ),
+                      const SizedBox(height: 8),
+                      _MapFab(
+                        icon: Icons.add,
+                        tooltip: 'Aproximar mapa',
+                        onTap: () => _zoomMap(.62, origin),
+                      ),
+                      const SizedBox(height: 8),
+                      _MapFab(
+                        icon: Icons.remove,
+                        tooltip: 'Afastar mapa',
+                        onTap: () => _zoomMap(1.62, origin),
+                      ),
+                      const SizedBox(height: 8),
+                      _MapFab(
+                        icon: Icons.public,
+                        tooltip: 'Ver mapa inteiro',
+                        onTap: () => _fitMapToBounds(map),
                       ),
                       const SizedBox(height: 8),
                       _MapFab(
@@ -2449,6 +2494,7 @@ class _FullscreenMapPainter extends CustomPainter {
     );
 
     _drawRoads(canvas, size);
+    _drawRoadLabels(canvas, size);
     _drawPois(canvas, size);
     _drawSavedPlaces(canvas, size);
     _drawRoute(canvas, size);
@@ -2507,6 +2553,60 @@ class _FullscreenMapPainter extends CustomPainter {
         path.lineTo(points[i].dx, points[i].dy);
       }
       canvas.drawPath(path, paints[road.rank] ?? paints[1]!);
+    }
+  }
+
+  void _drawRoadLabels(Canvas canvas, Size size) {
+    // Em visão muito afastada os nomes se sobrepõem e deixam o mapa poluído.
+    // Eles aparecem automaticamente ao aproximar, como em um mapa comum.
+    if (viewLatSpan > .11) return;
+    final visibleRect = (Offset.zero & size).inflate(40);
+    final drawn = <Offset>[];
+    var labels = 0;
+
+    for (final road in map.roads) {
+      final name = road.name?.trim();
+      if (name == null || name.length < 2 || road.points.length < 2) continue;
+      if (road.rank < 1) continue;
+      final point = _project(road.points[road.points.length ~/ 2], size);
+      if (!visibleRect.contains(point)) continue;
+      if (drawn.any((other) => (other - point).distance < 32)) continue;
+
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: name,
+          style: TextStyle(
+            color: darkMode ? Colors.white70 : const Color(0xFF263746),
+            fontSize: viewLatSpan < .025 ? 10 : 9,
+            fontWeight: FontWeight.w700,
+            shadows: const [Shadow(color: Colors.black38, blurRadius: 2)],
+          ),
+        ),
+        maxLines: 1,
+        ellipsis: '…',
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 150);
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: point,
+          width: textPainter.width + 8,
+          height: textPainter.height + 4,
+        ),
+        const Radius.circular(5),
+      );
+      canvas.drawRRect(
+        rect,
+        Paint()
+          ..color = (darkMode ? const Color(0xFF071527) : Colors.white)
+              .withValues(alpha: .78),
+      );
+      textPainter.paint(
+        canvas,
+        Offset(rect.left + 4, rect.top + 2),
+      );
+      drawn.add(point);
+      labels++;
+      if (labels >= (viewLatSpan < .025 ? 36 : 22)) break;
     }
   }
 
