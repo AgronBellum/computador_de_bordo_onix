@@ -31,6 +31,10 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
   bool _showFuelPois = true;
   bool _showPharmacyPois = true;
   bool _showSupermarketPois = true;
+  bool _showLodgingPois = true;
+  bool _showCampingPois = true;
+  bool _showTourismPois = true;
+  bool _showServicesPois = true;
   bool _loading = true;
   bool _routing = false;
   bool _autoRerouting = false;
@@ -619,17 +623,64 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
 
   List<MapPoi> _visiblePois(OfflineMapData map) {
     return map.pointsOfInterest.where((poi) {
-      switch (poi.kind) {
+      switch (_poiFilterCategory(poi.kind)) {
         case 'posto':
           return _showFuelPois;
         case 'farmacia':
           return _showPharmacyPois;
         case 'supermercado':
           return _showSupermarketPois;
+        case 'pousada':
+          return _showLodgingPois;
+        case 'camping':
+          return _showCampingPois;
+        case 'turismo':
+          return _showTourismPois;
+        case 'servicos':
+          return _showServicesPois;
         default:
           return true;
       }
     }).toList(growable: false);
+  }
+
+  String _poiFilterCategory(String kind) {
+    final value = kind.toLowerCase().trim();
+    if (value.contains('camping') || value.contains('cachoeira')) {
+      return 'camping';
+    }
+    if (value.contains('pousada') ||
+        value.contains('cabana') ||
+        value.contains('hostel') ||
+        value.contains('hotel')) {
+      return 'pousada';
+    }
+    if (value.contains('turismo') ||
+        value.contains('atracao') ||
+        value.contains('praia') ||
+        value.contains('parque')) {
+      return 'turismo';
+    }
+    if (const {
+      'posto',
+      'farmacia',
+      'supermercado',
+      'veterinario',
+      'pet_shop',
+      'restaurante',
+      'hospital',
+      'oficina',
+      'banco',
+      'escola',
+      'loja',
+    }.contains(value)) {
+      return value == 'posto' ||
+              value == 'farmacia' ||
+              value == 'supermercado'
+          ? value
+          : 'servicos';
+    }
+    return value;
   }
 
   List<_MapSearchResult> _searchResults(OfflineMapData map) {
@@ -1480,13 +1531,20 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         var showFuel = _showFuelPois;
         var showPharmacy = _showPharmacyPois;
         var showSupermarket = _showSupermarketPois;
+        var showLodging = _showLodgingPois;
+        var showCamping = _showCampingPois;
+        var showTourism = _showTourismPois;
+        var showServices = _showServicesPois;
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
               title: const Text('Pontos no mapa'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+              content: SizedBox(
+                width: 360,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                   CheckboxListTile(
                     value: showFuel,
                     onChanged: (value) =>
@@ -1508,7 +1566,37 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                     secondary: const Icon(Icons.shopping_cart),
                     title: const Text('Supermercados'),
                   ),
-                ],
+                  CheckboxListTile(
+                    value: showLodging,
+                    onChanged: (value) =>
+                        setDialogState(() => showLodging = value ?? true),
+                    secondary: const Icon(Icons.hotel),
+                    title: const Text('Pousadas, hotéis e cabanas'),
+                  ),
+                  CheckboxListTile(
+                    value: showCamping,
+                    onChanged: (value) =>
+                        setDialogState(() => showCamping = value ?? true),
+                    secondary: const Icon(Icons.park),
+                    title: const Text('Campings e cachoeiras'),
+                  ),
+                  CheckboxListTile(
+                    value: showTourism,
+                    onChanged: (value) =>
+                        setDialogState(() => showTourism = value ?? true),
+                    secondary: const Icon(Icons.attractions),
+                    title: const Text('Turismo, praias e parques'),
+                  ),
+                  CheckboxListTile(
+                    value: showServices,
+                    onChanged: (value) =>
+                        setDialogState(() => showServices = value ?? true),
+                    secondary: const Icon(Icons.category),
+                    title: const Text('Veterinários, lojas e serviços'),
+                  ),
+                    ],
+                  ),
+                ),
               ),
               actions: [
                 TextButton(
@@ -1521,6 +1609,10 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                       _showFuelPois = showFuel;
                       _showPharmacyPois = showPharmacy;
                       _showSupermarketPois = showSupermarket;
+                      _showLodgingPois = showLodging;
+                      _showCampingPois = showCamping;
+                      _showTourismPois = showTourism;
+                      _showServicesPois = showServices;
                     });
                     Navigator.pop(context);
                   },
@@ -2422,7 +2514,8 @@ class _FullscreenMapPainter extends CustomPainter {
   }
 
   void _drawPoiIcon(Canvas canvas, Offset center, String kind) {
-    final color = _poiColor(kind);
+    final category = _poiDisplayCategory(kind);
+    final color = _poiColor(category);
     canvas.drawCircle(
       center,
       12,
@@ -2444,12 +2537,17 @@ class _FullscreenMapPainter extends CustomPainter {
         ..style = PaintingStyle.stroke,
     );
 
+    if (category == 'camping') {
+      _drawCampingTent(canvas, center, color);
+      return;
+    }
+
     final painter = TextPainter(
       text: TextSpan(
-        text: String.fromCharCode(_poiIcon(kind).codePoint),
+        text: String.fromCharCode(_poiIcon(category).codePoint),
         style: TextStyle(
-          fontFamily: _poiIcon(kind).fontFamily,
-          package: _poiIcon(kind).fontPackage,
+          fontFamily: _poiIcon(category).fontFamily,
+          package: _poiIcon(category).fontPackage,
           color: color,
           fontSize: 13,
         ),
@@ -2458,6 +2556,46 @@ class _FullscreenMapPainter extends CustomPainter {
     )..layout();
     painter.paint(
         canvas, center - Offset(painter.width / 2, painter.height / 2));
+  }
+
+  void _drawCampingTent(Canvas canvas, Offset center, Color color) {
+    final path = Path()
+      ..moveTo(center.dx - 7, center.dy + 5)
+      ..lineTo(center.dx, center.dy - 6)
+      ..lineTo(center.dx + 7, center.dy + 5)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
+    final opening = Path()
+      ..moveTo(center.dx - 2, center.dy + 5)
+      ..lineTo(center.dx, center.dy - 1)
+      ..lineTo(center.dx + 2, center.dy + 5)
+      ..close();
+    canvas.drawPath(opening, Paint()..color = const Color(0xFF03101E));
+  }
+
+  String _poiDisplayCategory(String kind) {
+    final value = kind.toLowerCase().trim();
+    if (value.contains('camping') || value.contains('cachoeira')) {
+      return 'camping';
+    }
+    if (value.contains('pousada') ||
+        value.contains('cabana') ||
+        value.contains('hostel') ||
+        value.contains('hotel')) {
+      return 'pousada';
+    }
+    if (value.contains('turismo') ||
+        value.contains('atracao') ||
+        value.contains('praia') ||
+        value.contains('parque')) {
+      return 'turismo';
+    }
+    return value;
   }
 
   IconData _poiIcon(String kind) {
@@ -2497,6 +2635,8 @@ class _FullscreenMapPainter extends CustomPainter {
         return Icons.attractions;
       case 'camping':
         return Icons.park;
+      case 'pousada':
+        return Icons.hotel;
       case 'loja':
         return Icons.storefront;
       default:
@@ -2505,13 +2645,15 @@ class _FullscreenMapPainter extends CustomPainter {
   }
 
   Color _poiColor(String kind) {
-    switch (kind) {
+    switch (_poiDisplayCategory(kind)) {
       case 'pet_shop':
         return const Color(0xFFFF8A65);
       case 'turismo':
         return const Color(0xFFBA68C8);
       case 'camping':
         return const Color(0xFF66BB6A);
+      case 'pousada':
+        return const Color(0xFFFFA726);
       case 'loja':
         return const Color(0xFF42A5F5);
       case 'farmacia':

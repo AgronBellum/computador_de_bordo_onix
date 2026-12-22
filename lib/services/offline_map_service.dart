@@ -77,12 +77,71 @@ class OfflineMapService {
 
   Future<OfflineMapData> loadBundledPelotas() async {
     final text = await rootBundle.loadString('assets/maps/pelotas_roads.json');
-    return OfflineMapData.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = OfflineMapData.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    return _mergeTouristPois(map);
   }
 
   Future<OfflineMapData> loadBundledRegional() async {
     final text = await rootBundle.loadString('assets/maps/rs_sul_region.json');
-    return OfflineMapData.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = OfflineMapData.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    return _mergeTouristPois(map);
+  }
+
+  Future<OfflineMapData> _mergeTouristPois(OfflineMapData map) async {
+    try {
+      final assetPaths = [
+        'assets/maps/regional_tourist_pois.json',
+        'assets/maps/camping_search_pois.json',
+      ];
+      final places = <MapPoi>[];
+      for (final assetPath in assetPaths) {
+        final text = await rootBundle.loadString(assetPath);
+        final json = jsonDecode(text) as Map<String, dynamic>;
+        places.addAll(
+          (json['places'] as List? ?? const [])
+              .whereType<Map>()
+              .map((item) => item.cast<String, dynamic>())
+              .map((item) {
+                final lat = (item['latitude'] as num?)?.toDouble();
+                final lon = (item['longitude'] as num?)?.toDouble();
+                final name = (item['name'] as String?)?.trim();
+                if (lat == null || lon == null || name == null || name.isEmpty) {
+                  return null;
+                }
+                return MapPoi(
+                  name: name,
+                  kind: (item['category'] as String?) ?? 'turismo',
+                  address: (item['description'] as String?)?.trim(),
+                  position: Offset(lon, lat),
+                );
+              })
+              .whereType<MapPoi>()
+              .where((poi) => mapContains(map, poi.position)),
+        );
+      }
+
+      final merged = [...map.pointsOfInterest];
+      for (final poi in places) {
+        final duplicate = merged.any(
+          (item) =>
+              item.name.toLowerCase() == poi.name.toLowerCase() &&
+              (item.position - poi.position).distance < 0.001,
+        );
+        if (!duplicate) merged.add(poi);
+      }
+
+      return OfflineMapData(
+        name: map.name,
+        source: '${map.source} + catálogo turístico regional e campings',
+        bounds: map.bounds,
+        center: map.center,
+        roads: map.roads,
+        fuelStations: map.fuelStations,
+        pointsOfInterest: merged,
+      );
+    } catch (_) {
+      return map;
+    }
   }
 
   Future<List<SavedMapPlace>> loadPlaces() async {
