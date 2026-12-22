@@ -29,7 +29,18 @@ class ObdBackgroundService extends ChangeNotifier {
   String _throttle = '--';
   String _moduleVoltage = '--';
   String _fuelLevel = '--';
+  String _map = '--';
+  String _intakeTemperature = '--';
+  String _shortFuelTrim = '--';
+  String _longFuelTrim = '--';
+  String _fuelRate = '--';
+  String _calculatedConsumption = '--';
+  String _consumptionSource = 'Aguardando dados';
   double? _filteredFuelPercent;
+  double? _mapKpa;
+  double? _intakeTemperatureC;
+  double? _shortFuelTrimPercent;
+  double? _longFuelTrimPercent;
   String _lastResponse = '--';
 
   static const List<String> _startupSequence = ['ATSP6', '0100'];
@@ -38,6 +49,10 @@ class ObdBackgroundService extends ChangeNotifier {
     '010D',
     '0105',
     '0104',
+    '010B',
+    '010F',
+    '0106',
+    '0107',
     '012F',
   ];
 
@@ -51,6 +66,13 @@ class ObdBackgroundService extends ChangeNotifier {
   String get throttle => _throttle;
   String get moduleVoltage => _moduleVoltage;
   String get fuelLevel => _fuelLevel;
+  String get map => _map;
+  String get intakeTemperature => _intakeTemperature;
+  String get shortFuelTrim => _shortFuelTrim;
+  String get longFuelTrim => _longFuelTrim;
+  String get fuelRate => _fuelRate;
+  String get calculatedConsumption => _calculatedConsumption;
+  String get consumptionSource => _consumptionSource;
   String get lastResponse => _lastResponse;
 
   Future<void> ensureStarted({bool force = false}) async {
@@ -266,6 +288,30 @@ class ObdBackgroundService extends ChangeNotifier {
           _load = (bytes[2] * 100 / 255).toStringAsFixed(1);
         }
         break;
+      case '010B':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x0B) {
+          _mapKpa = bytes[2].toDouble();
+          _map = _mapKpa!.toStringAsFixed(0);
+        }
+        break;
+      case '010F':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x0F) {
+          _intakeTemperatureC = bytes[2] - 40.0;
+          _intakeTemperature = _intakeTemperatureC!.toStringAsFixed(0);
+        }
+        break;
+      case '0106':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x06) {
+          _shortFuelTrimPercent = (bytes[2] - 128) * 100 / 128;
+          _shortFuelTrim = _shortFuelTrimPercent!.toStringAsFixed(1);
+        }
+        break;
+      case '0107':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x07) {
+          _longFuelTrimPercent = (bytes[2] - 128) * 100 / 128;
+          _longFuelTrim = _longFuelTrimPercent!.toStringAsFixed(1);
+        }
+        break;
       case '0111':
         if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x11) {
           _throttle = (bytes[2] * 100 / 255).toStringAsFixed(1);
@@ -283,6 +329,52 @@ class ObdBackgroundService extends ChangeNotifier {
         }
         break;
     }
+    _recalculateConsumption();
+  }
+
+  void _recalculateConsumption() {
+    final rpm = double.tryParse(_rpm);
+    final speed = double.tryParse(_speed);
+    final intakeTemperature = _intakeTemperatureC;
+    final mapKpa = _mapKpa;
+    if (rpm == null ||
+        speed == null ||
+        intakeTemperature == null ||
+        mapKpa == null ||
+        rpm <= 0 ||
+        mapKpa <= 0) {
+      return;
+    }
+
+    const displacementLiters = 1.0;
+    const volumetricEfficiency = 0.82;
+    // Perfil fixo do Onix LS 1.0 do usuário: gasolina aditivada, sem uso de
+    // etanol. A ECU corrige a mistura pelos trims quando esses PIDs existem.
+    const stoichAfr = 14.7;
+    const fuelDensityGramsPerLiter = 740.0;
+    final airMassGramsPerSecond = mapKpa *
+        displacementLiters *
+        volumetricEfficiency *
+        rpm /
+        (120 * 0.287 * (intakeTemperature + 273.15));
+    final trim = ((_shortFuelTrimPercent ?? 0) + (_longFuelTrimPercent ?? 0))
+        .clamp(-25.0, 25.0);
+    final fuelMassGramsPerSecond =
+        airMassGramsPerSecond / stoichAfr * (1 + trim / 100);
+    final litersPerHour =
+        fuelMassGramsPerSecond * 3600 / fuelDensityGramsPerLiter;
+    if (!litersPerHour.isFinite || litersPerHour <= 0) return;
+
+    _fuelRate = litersPerHour.toStringAsFixed(2);
+    _consumptionSource = 'MAP + IAT + trims (gasolina)';
+    if (speed >= 5) {
+      final consumption = speed / litersPerHour;
+      if (consumption.isFinite && consumption >= 1 && consumption <= 40) {
+        _calculatedConsumption = consumption.toStringAsFixed(1);
+      }
+    } else {
+      _calculatedConsumption = '--';
+    }
   }
 
   // A boia do tanque oscila com curvas, acelerações e inclinações. O PID 2F
@@ -290,11 +382,13 @@ class ObdBackgroundService extends ChangeNotifier {
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
     final previous = _filteredFuelPercent;
-    final filtered = previous == null
-        ? raw
-        : previous + (raw - previous) * 0.16;
+    final filtered =
+        previous == null ? raw : previous + (raw - previous) * 0.16;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
+    if (!_consumptionSource.contains('MAP')) {
+      _consumptionSource = 'OBD + GPS (boia)';
+    }
   }
 
   List<int> _hexBytes(String response) {

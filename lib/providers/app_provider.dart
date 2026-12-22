@@ -89,6 +89,11 @@ class AppProvider extends ChangeNotifier {
   double? _lastObdFuelLiters;
   double? _lastFuelDistanceKm;
   double? _instantConsumption;
+  double _obdFuelConsumedSinceBaseline = 0;
+  double? _obdBaselineDistanceKm;
+  double? _obdAdaptiveAverage;
+  double _ecuFuelConsumedSinceBaseline = 0;
+  DateTime? _lastEcuSampleAt;
   int _gpsUpdateCount = 0;
   int _smartGpsAutoAttempts = 0;
   int _gpsRawPositionCount = 0;
@@ -312,25 +317,40 @@ class AppProvider extends ChangeNotifier {
       _activeNavigationDestination;
   bool get isCityMode => _drivingMode == 'city';
   bool get isAdaptiveMode => _drivingMode == 'adaptive';
-  double get selectedConsumption =>
-      isAdaptiveMode ? adaptiveConsumption : (isCityMode ? _cityConsumption : _tripConsumption);
+  double get selectedConsumption => isAdaptiveMode
+      ? adaptiveConsumption
+      : (isCityMode ? _cityConsumption : _tripConsumption);
   double get averageConsumption {
+    if (isAdaptiveMode && _obdAdaptiveAverage != null) {
+      return _obdAdaptiveAverage!;
+    }
     final trip = _activeTrip;
-    if (trip != null && trip.distanceTraveled > 0 && trip.fuelConsumedLiters > 0) {
+    if (trip != null &&
+        trip.distanceTraveled > 0 &&
+        trip.fuelConsumedLiters > 0) {
       final value = trip.distanceTraveled / trip.fuelConsumedLiters;
       if (value.isFinite && value > 0) return value;
     }
     return selectedConsumption;
   }
+
   double? get instantConsumption => _instantConsumption;
+  String get consumptionSource =>
+      ObdBackgroundService.instance.consumptionSource;
+  String get fuelRate => ObdBackgroundService.instance.fuelRate;
   double get adaptiveConsumption {
+    if (_obdAdaptiveAverage != null) return _obdAdaptiveAverage!;
     final trip = _activeTrip;
-    if (trip != null && trip.distanceTraveled >= 1 && trip.fuelConsumedLiters > 0) {
+    if (trip != null &&
+        trip.distanceTraveled >= 1 &&
+        trip.fuelConsumedLiters > 0) {
       final measured = trip.distanceTraveled / trip.fuelConsumedLiters;
       if (measured.isFinite && measured > 0) return measured;
     }
-    return _lastConsumption ?? (isCityMode ? _cityConsumption : _tripConsumption);
+    return _lastConsumption ??
+        (isCityMode ? _cityConsumption : _tripConsumption);
   }
+
   double? get lastRemainingFuel => _lastRemainingFuel;
   double? get lastOdometer => _lastOdometer;
   double? get lastConsumption => _lastConsumption;
@@ -372,27 +392,104 @@ class AppProvider extends ChangeNotifier {
   }
 
   void _onObdFuelChanged() {
+    final distance = _activeTrip?.distanceTraveled;
+    if (distance == null) return;
+    _obdBaselineDistanceKm ??= distance;
+
+    final ecuRate = double.tryParse(
+      ObdBackgroundService.instance.fuelRate.replaceAll(',', '.'),
+    );
+    final ecuInstant = double.tryParse(
+      ObdBackgroundService.instance.calculatedConsumption.replaceAll(',', '.'),
+    );
+    if (ecuRate != null && ecuRate > 0 && ecuRate < 30) {
+      final now = DateTime.now();
+      final previous = _lastEcuSampleAt;
+      if (previous != null) {
+        final seconds = now.difference(previous).inMilliseconds / 1000;
+        if (seconds > 0 && seconds <= 3) {
+          _ecuFuelConsumedSinceBaseline += ecuRate * seconds / 3600;
+        }
+      }
+      _lastEcuSampleAt = now;
+      final measuredDistance = distance - (_obdBaselineDistanceKm ?? distance);
+      if (measuredDistance >= 1 && _ecuFuelConsumedSinceBaseline >= 0.05) {
+        final value = measuredDistance / _ecuFuelConsumedSinceBaseline;
+        if (value.isFinite && value >= 1 && value <= 40) {
+          _obdAdaptiveAverage = value;
+        }
+      }
+    }
+    final hasEcuInstant =
+        ecuInstant != null && ecuInstant >= 1 && ecuInstant <= 40;
+    if (hasEcuInstant) {
+      _instantConsumption = ecuInstant;
+    }
+
     final level = double.tryParse(
       ObdBackgroundService.instance.fuelLevel.replaceAll(',', '.'),
     );
-    if (level == null || _tankCapacityLiters <= 0) return;
-    final distance = _activeTrip?.distanceTraveled;
-    if (distance == null) return;
+    if (level == null || _tankCapacityLiters <= 0) {
+      notifyListeners();
+      return;
+    }
     final liters = _tankCapacityLiters * (level / 100).clamp(0.0, 1.0);
     final oldLiters = _lastObdFuelLiters;
     final oldDistance = _lastFuelDistanceKm;
+
+    if (oldLiters != null && liters > oldLiters + 1.0) {
+      _resetObdConsumptionBaseline(distance: distance, fuelLiters: liters);
+      notifyListeners();
+      return;
+    }
+
     _lastObdFuelLiters = liters;
     _lastFuelDistanceKm = distance;
-    if (oldLiters == null || oldDistance == null) return;
+    if (oldLiters == null || oldDistance == null) {
+      notifyListeners();
+      return;
+    }
     final deltaKm = distance - oldDistance;
     final consumed = oldLiters - liters;
-    if (deltaKm < 0.05 || consumed <= 0.005) return;
-    final value = deltaKm / consumed;
-    if (!value.isFinite || value < 1 || value > 40) return;
-    _instantConsumption = _instantConsumption == null
-        ? value
-        : _instantConsumption! + (value - _instantConsumption!) * 0.25;
+
+    if (consumed > 0.005) {
+      _obdFuelConsumedSinceBaseline += consumed;
+    }
+
+    if (deltaKm >= 0.05 && consumed > 0.005) {
+      final value = deltaKm / consumed;
+      if (value.isFinite && value >= 1 && value <= 40) {
+        if (!hasEcuInstant) {
+          _instantConsumption = _instantConsumption == null
+              ? value
+              : _instantConsumption! + (value - _instantConsumption!) * 0.25;
+        }
+      }
+    }
+
+    final measuredDistance = distance - (_obdBaselineDistanceKm ?? distance);
+    if (measuredDistance >= 1 && _obdFuelConsumedSinceBaseline >= 0.05) {
+      final value = measuredDistance / _obdFuelConsumedSinceBaseline;
+      if (value.isFinite && value >= 1 && value <= 40) {
+        // A média acumulada é mais estável que uma única amostra da boia.
+        _obdAdaptiveAverage = value;
+      }
+    }
     notifyListeners();
+  }
+
+  void _resetObdConsumptionBaseline({
+    required double distance,
+    required double fuelLiters,
+  }) {
+    _lastObdFuelLiters = fuelLiters;
+    _lastFuelDistanceKm = distance;
+    _obdBaselineDistanceKm = distance;
+    _obdFuelConsumedSinceBaseline = 0;
+    _obdAdaptiveAverage = null;
+    _instantConsumption = null;
+    _ecuFuelConsumedSinceBaseline = 0;
+    _lastEcuSampleAt = null;
   }
 
   Future<void> _init() async {
@@ -422,7 +519,9 @@ class AppProvider extends ChangeNotifier {
     _cityConsumption = prefs.getDouble('city_consumption') ?? 9.0;
     _tripConsumption = prefs.getDouble('trip_consumption') ?? 12.0;
     _fuelPrice = prefs.getDouble('fuel_price') ?? 5.79;
-    _tankCapacityLiters = prefs.getDouble('tank_capacity_liters') ?? 0;
+    // Perfil padrão do Onix LS 1.0 do usuário. Um valor já configurado
+    // manualmente continua prevalecendo.
+    _tankCapacityLiters = prefs.getDouble('tank_capacity_liters') ?? 54.0;
     _soundsEnabled = prefs.getBool('sounds_enabled') ?? true;
     _wakeWordEnabled = prefs.getBool('wake_word_enabled') ?? false;
     _floatingAssistantBubbleEnabled =
@@ -1093,6 +1192,10 @@ class AppProvider extends ChangeNotifier {
     final saved = await _db.createTrip(trip);
 
     _activeTrip = saved;
+    _resetObdConsumptionBaseline(
+      distance: _activeTrip!.distanceTraveled,
+      fuelLiters: _activeTrip!.remainingFuel,
+    );
     _gpsDistance = 0;
     _gpsUpdateCount = 0;
     _smartGpsAutoAttempts = 0;
@@ -1162,6 +1265,10 @@ class AppProvider extends ChangeNotifier {
     final saved = await _db.createTrip(trip);
 
     _activeTrip = saved;
+    _resetObdConsumptionBaseline(
+      distance: _activeTrip!.distanceTraveled,
+      fuelLiters: _activeTrip!.remainingFuel,
+    );
     _gpsDistance = 0;
     _gpsUpdateCount = 0;
     _smartGpsAutoAttempts = 0;
@@ -1417,6 +1524,11 @@ class AppProvider extends ChangeNotifier {
 
         final deltaKm = deltaMeters / 1000;
         final newOdometer = _activeTrip!.currentOdometer + deltaKm;
+        if (isAdaptiveMode && _obdAdaptiveAverage != null) {
+          // Mantém o combustível já calculado e usa a média OBD+GPS somente
+          // para os próximos quilômetros.
+          _activeTrip = _activeTrip!.withConsumption(_obdAdaptiveAverage!);
+        }
         _activeTrip!.updateFromGps(newOdometer, lat, lng);
         _onObdFuelChanged();
 

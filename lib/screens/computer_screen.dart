@@ -60,6 +60,10 @@ class _ComputerScreenState extends State<ComputerScreen>
   String _throttle = '--';
   String _moduleVoltage = '--';
   String _fuelLevel = '--';
+  String _map = '--';
+  String _intakeTemperature = '--';
+  String _shortFuelTrim = '--';
+  String _longFuelTrim = '--';
   double? _filteredFuelPercent;
 
   final List<String> _log = [];
@@ -87,6 +91,10 @@ class _ComputerScreenState extends State<ComputerScreen>
     _ObdCommandSpec('010D', 'Velocidade'),
     _ObdCommandSpec('0105', 'Temperatura do motor'),
     _ObdCommandSpec('0104', 'Carga do motor'),
+    _ObdCommandSpec('010B', 'Pressao MAP'),
+    _ObdCommandSpec('010F', 'Temperatura do ar'),
+    _ObdCommandSpec('0106', 'Ajuste combustivel curto'),
+    _ObdCommandSpec('0107', 'Ajuste combustivel longo'),
     _ObdCommandSpec('0111', 'Posição do acelerador'),
     _ObdCommandSpec('0142', 'Tensão do módulo'),
     _ObdCommandSpec('012F', 'Nivel de combustivel'),
@@ -102,6 +110,10 @@ class _ComputerScreenState extends State<ComputerScreen>
     '010D',
     '0105',
     '0104',
+    '010B',
+    '010F',
+    '0106',
+    '0107',
     '012F',
   ];
 
@@ -146,6 +158,10 @@ class _ComputerScreenState extends State<ComputerScreen>
       _throttle = background.throttle;
       _moduleVoltage = background.moduleVoltage;
       _fuelLevel = background.fuelLevel;
+      _map = background.map;
+      _intakeTemperature = background.intakeTemperature;
+      _shortFuelTrim = background.shortFuelTrim;
+      _longFuelTrim = background.longFuelTrim;
       if (background.connected) {
         _basicPidsUnlocked = true;
       }
@@ -781,6 +797,26 @@ class _ComputerScreenState extends State<ComputerScreen>
         value = _pidValue(bytes, 0x04, 1);
         if (value != null) _load = _percent(bytes[2]);
         break;
+      case '010B':
+        value = _pidValue(bytes, 0x0B, 1);
+        if (value != null) _map = bytes[2].toString();
+        break;
+      case '010F':
+        value = _pidValue(bytes, 0x0F, 1);
+        if (value != null) _intakeTemperature = '${bytes[2] - 40}';
+        break;
+      case '0106':
+        value = _pidValue(bytes, 0x06, 1);
+        if (value != null) {
+          _shortFuelTrim = ((bytes[2] - 128) * 100 / 128).toStringAsFixed(1);
+        }
+        break;
+      case '0107':
+        value = _pidValue(bytes, 0x07, 1);
+        if (value != null) {
+          _longFuelTrim = ((bytes[2] - 128) * 100 / 128).toStringAsFixed(1);
+        }
+        break;
       case '0111':
         value = _pidValue(bytes, 0x11, 1);
         if (value != null) _throttle = _percent(bytes[2]);
@@ -824,9 +860,8 @@ class _ComputerScreenState extends State<ComputerScreen>
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
     final previous = _filteredFuelPercent;
-    final filtered = previous == null
-        ? raw
-        : previous + (raw - previous) * 0.16;
+    final filtered =
+        previous == null ? raw : previous + (raw - previous) * 0.16;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
   }
@@ -1392,7 +1427,10 @@ class _ComputerScreenState extends State<ComputerScreen>
                   instantConsumption: provider.instantConsumption == null
                       ? '--'
                       : provider.instantConsumption!.toStringAsFixed(1),
-                  averageConsumption: provider.averageConsumption.toStringAsFixed(1),
+                  averageConsumption:
+                      provider.averageConsumption.toStringAsFixed(1),
+                  consumptionSource: provider.consumptionSource,
+                  fuelRate: provider.fuelRate,
                   voltage: _moduleVoltage,
                   temperatureAccent: temperatureAccent,
                   fuelAccent: fuelAccent,
@@ -1582,6 +1620,8 @@ class _ProfessionalGaugePanel extends StatelessWidget {
     required this.fuelLiters,
     required this.instantConsumption,
     required this.averageConsumption,
+    required this.consumptionSource,
+    required this.fuelRate,
     required this.voltage,
     required this.temperatureAccent,
     required this.fuelAccent,
@@ -1597,6 +1637,8 @@ class _ProfessionalGaugePanel extends StatelessWidget {
   final String fuelLiters;
   final String instantConsumption;
   final String averageConsumption;
+  final String consumptionSource;
+  final String fuelRate;
   final String voltage;
   final Color temperatureAccent;
   final Color fuelAccent;
@@ -1711,12 +1753,13 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                               Expanded(
                                 child: _ProDataCard(
                                   icon: Icons.local_gas_station,
-                                  title: 'Consumo',
+                                  title: consumptionSource,
                                   value: instantConsumption,
                                   unit: 'km/L agora',
                                   minLabel: '0',
                                   midLabel: '50',
-                                  maxLabel: '$averageConsumption km/L',
+                                  maxLabel:
+                                      'Média $averageConsumption • $fuelRate L/h',
                                   percent: _ProGaugeMath.ratio(
                                       instantConsumption, 0, 20),
                                   accent: const Color(0xFF22D7F2),
