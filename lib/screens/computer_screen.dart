@@ -897,17 +897,17 @@ class _ComputerScreenState extends State<ComputerScreen>
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
     _fuelSamples.add(raw);
-    if (_fuelSamples.length > 7) _fuelSamples.removeAt(0);
+    if (_fuelSamples.length > 15) _fuelSamples.removeAt(0);
     final ordered = List<double>.from(_fuelSamples)..sort();
     final median = ordered[ordered.length ~/ 2];
     final previous = _filteredFuelPercent;
-    final largeChange = previous != null && (median - previous).abs() > 8;
-    final stableNewLevel = _fuelSamples.length >= 5 &&
-        _fuelSamples.every((sample) => (sample - median).abs() <= 2.5);
+    final largeChange = previous != null && (median - previous).abs() > 12;
+    final stableNewLevel = _fuelSamples.length >= 10 &&
+        _fuelSamples.every((sample) => (sample - median).abs() <= 1.5);
     if (largeChange && !stableNewLevel) return;
     final filtered = previous == null || stableNewLevel
         ? median
-        : previous + (median - previous) * 0.08;
+        : previous + (median - previous) * 0.03;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
   }
@@ -1800,14 +1800,14 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                                 child: _ProDataCard(
                                   icon: Icons.local_gas_station,
                                   title: consumptionSource,
-                                  value: instantConsumption,
-                                  unit: 'km/L agora',
+                                  value: averageConsumption,
+                                  unit: 'km/L média',
                                   minLabel: '0',
-                                  midLabel: '50',
+                                  midLabel: '12,5',
                                   maxLabel:
-                                      'Média $averageConsumption • $fuelRate L/h',
+                                      '25',
                                   percent: _ProGaugeMath.ratio(
-                                      instantConsumption, 0, 20),
+                                      averageConsumption, 0, 25),
                                   accent: const Color(0xFF22D7F2),
                                   colors: colors,
                                   phone: phone,
@@ -1981,12 +1981,22 @@ class _ProFuelCard extends StatelessWidget {
     return _ProGlassCard(
       child: Stack(
         children: [
-          Positioned(
-            right: phone ? 28 : 16,
-            top: phone ? 68 : 48,
-            bottom: phone ? 40 : 25,
-            width: phone ? 94 : 64,
-            child: CustomPaint(painter: _FuelArcPainter(percent: percent)),
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: FractionallySizedBox(
+                widthFactor: percent.clamp(0.0, 1.0),
+                heightFactor: 0.62,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: accent.withOpacity(0.32),
+                    borderRadius: const BorderRadius.only(
+                      topRight: Radius.circular(18),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(phone ? 28 : 18, phone ? 22 : 15,
@@ -2026,7 +2036,7 @@ class _ProFuelCard extends StatelessWidget {
                           color: colors.primaryText,
                           fontSize: value == '--'
                               ? (phone ? 46 : 34)
-                              : (phone ? 66 : 49),
+                              : (phone ? 42 : 31),
                           height: 0.86,
                           fontWeight: FontWeight.w900,
                         ),
@@ -2037,7 +2047,7 @@ class _ProFuelCard extends StatelessWidget {
                         child: Text('%',
                             style: TextStyle(
                                 color: colors.secondaryText,
-                                fontSize: phone ? 27 : 21,
+                                fontSize: phone ? 20 : 15,
                                 fontWeight: FontWeight.w900)),
                       ),
                     ],

@@ -421,17 +421,17 @@ class ObdBackgroundService extends ChangeNotifier {
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
     _fuelSamples.add(raw);
-    if (_fuelSamples.length > 7) _fuelSamples.removeAt(0);
+    if (_fuelSamples.length > 15) _fuelSamples.removeAt(0);
     final ordered = List<double>.from(_fuelSamples)..sort();
     final median = ordered[ordered.length ~/ 2];
     final previous = _filteredFuelPercent;
-    final largeChange = previous != null && (median - previous).abs() > 8;
-    final stableNewLevel = _fuelSamples.length >= 5 &&
-        _fuelSamples.every((sample) => (sample - median).abs() <= 2.5);
+    final largeChange = previous != null && (median - previous).abs() > 12;
+    final stableNewLevel = _fuelSamples.length >= 10 &&
+        _fuelSamples.every((sample) => (sample - median).abs() <= 1.5);
     if (largeChange && !stableNewLevel) return;
     final filtered = previous == null || stableNewLevel
         ? median
-        : previous + (median - previous) * 0.08;
+        : previous + (median - previous) * 0.03;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
     if (!_consumptionSource.contains('MAP')) {
