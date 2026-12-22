@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdateInfo {
   const AppUpdateInfo({
@@ -30,6 +31,7 @@ class AppUpdateService {
   static const _latestReleaseUrl =
       'https://api.github.com/repos/AgronBellum/computador_de_bordo_onix/releases/latest';
   static const _nativeChannel = MethodChannel('onyx_gps/app_update');
+  static const _dismissedVersionKey = 'app_update_dismissed_version';
 
   Future<AppUpdateInfo?> checkForUpdate() async {
     try {
@@ -48,6 +50,13 @@ class AppUpdateService {
       final remoteVersion = _normalizeVersion(tag);
       if (remoteVersion.isEmpty ||
           !_isNewer(remoteVersion, _normalizeVersion(package.version))) {
+        return null;
+      }
+
+      // Não repita o mesmo aviso a cada abertura do app. Uma versão nova
+      // continuará liberando o aviso normalmente.
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getString(_dismissedVersionKey) == remoteVersion) {
         return null;
       }
 
@@ -72,6 +81,11 @@ class AppUpdateService {
       // A falha de internet nunca deve atrapalhar o uso do computador de bordo.
       return null;
     }
+  }
+
+  Future<void> rememberDismissed(AppUpdateInfo update) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_dismissedVersionKey, update.version);
   }
 
   Future<List<String>> _supportedAbis() async {

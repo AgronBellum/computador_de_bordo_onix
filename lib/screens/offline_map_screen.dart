@@ -674,9 +674,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       'escola',
       'loja',
     }.contains(value)) {
-      return value == 'posto' ||
-              value == 'farmacia' ||
-              value == 'supermercado'
+      return value == 'posto' || value == 'farmacia' || value == 'supermercado'
           ? value
           : 'servicos';
     }
@@ -1124,6 +1122,21 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
   Future<void> _showFavorites(AppProvider provider) async {
     var favorites = [..._places];
     var selectedCategory = 'Todos';
+    final searchController = TextEditingController();
+    var search = '';
+    const categories = [
+      'Todos',
+      'favorito',
+      'casa',
+      'trabalho',
+      'mercado',
+      'posto',
+      'farmacia',
+      'camping',
+      'pousada',
+      'rota_importada',
+      'lugar_salvo',
+    ];
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1132,175 +1145,232 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         final colors = _MapColors.of(sheetContext);
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            final visibleFavorites = favorites.where((item) {
+              final categoryMatches = selectedCategory == 'Todos' ||
+                  item.type == selectedCategory ||
+                  (selectedCategory == 'mercado' &&
+                      item.type == 'supermercado') ||
+                  (selectedCategory == 'camping' &&
+                      item.type.contains('camping')) ||
+                  (selectedCategory == 'pousada' &&
+                      item.type.contains('pousada'));
+              return categoryMatches &&
+                  (search.isEmpty ||
+                      item.name.toLowerCase().contains(search.toLowerCase()));
+            }).toList();
             return Padding(
-              padding: const EdgeInsets.all(12),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.panel,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: colors.border),
-                ),
-                child: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(Icons.star, color: colors.green),
+              padding: const EdgeInsets.all(10),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height * .88,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.panel,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Center(
+                              child: Container(
+                                  width: 42, height: 4, color: colors.border)),
+                          const SizedBox(height: 12),
+                          Row(children: [
+                            Icon(Icons.bookmark, color: colors.green),
                             const SizedBox(width: 8),
-                            Text(
-                              'Favoritos offline',
+                            Expanded(
+                                child: Text('Locais e rotas',
+                                    style: TextStyle(
+                                        color: colors.primaryText,
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w900))),
+                            Text('${favorites.length} salvos',
+                                style: TextStyle(color: colors.secondaryText)),
+                          ]),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: searchController,
+                            onChanged: (value) =>
+                                setSheetState(() => search = value),
+                            decoration: InputDecoration(
+                              hintText: 'Buscar local salvo',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: search.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        searchController.clear();
+                                        setSheetState(() => search = '');
+                                      }),
+                              filled: true,
+                              fillColor: colors.panel.withOpacity(.72),
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text('Categorias',
                               style: TextStyle(
-                                color: colors.primaryText,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          height: 38,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              'Todos',
-                              'casa',
-                              'trabalho',
-                              'rota_importada',
-                              'lugar_marcado',
-                              'lugar_salvo',
-                              'favorito',
-                            ].map((category) {
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(_labelForKind(category)),
-                                  selected: selectedCategory == category,
-                                  onSelected: (_) {
-                                    setSheetState(
-                                        () => selectedCategory = category);
-                                  },
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (favorites
-                            .where((item) =>
-                                selectedCategory == 'Todos' ||
-                                item.type == selectedCategory)
-                            .isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 20),
-                            child: Text(
-                              'Nenhum favorito salvo neste aparelho.',
-                              style: TextStyle(color: colors.secondaryText),
-                            ),
-                          )
-                        else
-                          Flexible(
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: favorites
-                                  .where((item) =>
-                                      selectedCategory == 'Todos' ||
-                                      item.type == selectedCategory)
-                                  .length,
-                              separatorBuilder: (_, __) => Divider(
-                                height: 1,
-                                color: colors.border,
-                              ),
-                              itemBuilder: (context, index) {
-                                final visibleFavorites = favorites
+                                  color: colors.secondaryText,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            height: 148,
+                            child: GridView.count(
+                              crossAxisCount: 3,
+                              mainAxisSpacing: 7,
+                              crossAxisSpacing: 7,
+                              childAspectRatio: 2.25,
+                              physics: const NeverScrollableScrollPhysics(),
+                              children: categories.map((category) {
+                                final count = favorites
                                     .where((item) =>
-                                        selectedCategory == 'Todos' ||
-                                        item.type == selectedCategory)
-                                    .toList();
-                                final place = visibleFavorites[index];
-                                return ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: Icon(
-                                    _poiIcon(place.type),
-                                    color: colors.green,
+                                        category == 'Todos' ||
+                                        item.type == category ||
+                                        (category == 'mercado' &&
+                                            item.type == 'supermercado') ||
+                                        (category == 'camping' &&
+                                            item.type.contains('camping')) ||
+                                        (category == 'pousada' &&
+                                            item.type.contains('pousada')))
+                                    .length;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () => setSheetState(
+                                      () => selectedCategory = category),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                        color: selectedCategory == category
+                                            ? colors.blue.withOpacity(.22)
+                                            : colors.panel.withOpacity(.72),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                            color: selectedCategory == category
+                                                ? colors.blue
+                                                : colors.border)),
+                                    child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(_poiIcon(category),
+                                              size: 19,
+                                              color:
+                                                  selectedCategory == category
+                                                      ? colors.blue
+                                                      : colors.secondaryText),
+                                          Text(_labelForKind(category),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  color: colors.primaryText,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700)),
+                                          Text('$count',
+                                              style: TextStyle(
+                                                  color: colors.secondaryText,
+                                                  fontSize: 10))
+                                        ]),
                                   ),
-                                  title: Text(
-                                    place.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: colors.primaryText,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    _labelForKind(place.type),
-                                    style: TextStyle(
-                                      color: colors.secondaryText,
-                                    ),
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        tooltip: 'Editar favorito',
-                                        icon: Icon(Icons.edit_outlined,
-                                            color: colors.blue),
-                                        onPressed: () async {
-                                          final edited =
-                                              await _editFavorite(place);
-                                          if (edited == null) return;
-                                          await _service.savePlace(edited);
-                                          favorites = favorites
-                                              .map((item) =>
-                                                  item.id == edited.id
-                                                      ? edited
-                                                      : item)
-                                              .toList();
-                                          if (!mounted) return;
-                                          setState(
-                                              () => _places = [...favorites]);
-                                          setSheetState(() {});
-                                        },
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Excluir favorito',
-                                        icon: Icon(Icons.delete_outline,
-                                            color: colors.warning),
-                                        onPressed: () async {
-                                          await _service.deletePlace(place.id);
-                                          favorites = favorites
-                                              .where(
-                                                  (item) => item.id != place.id)
-                                              .toList();
-                                          if (!mounted) return;
-                                          setState(
-                                              () => _places = [...favorites]);
-                                          setSheetState(() {});
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                  onTap: () {
-                                    Navigator.pop(sheetContext);
-                                    _selectDestination(
-                                      provider,
-                                      MapDestination(
-                                        name: place.name,
-                                        position: place.position,
-                                        kind: place.type,
-                                      ),
-                                    );
-                                  },
                                 );
-                              },
+                              }).toList(),
                             ),
                           ),
-                      ],
+                          const SizedBox(height: 10),
+                          Text(
+                              selectedCategory == 'Todos'
+                                  ? 'Todos os locais'
+                                  : _labelForKind(selectedCategory),
+                              style: TextStyle(
+                                  color: colors.primaryText,
+                                  fontWeight: FontWeight.w900)),
+                          const SizedBox(height: 4),
+                          Expanded(
+                            child: visibleFavorites.isEmpty
+                                ? Center(
+                                    child: Text('Nenhum local nesta categoria.',
+                                        style: TextStyle(
+                                            color: colors.secondaryText)))
+                                : ListView.separated(
+                                    itemCount: visibleFavorites.length,
+                                    separatorBuilder: (_, __) => Divider(
+                                        height: 1, color: colors.border),
+                                    itemBuilder: (context, index) {
+                                      final place = visibleFavorites[index];
+                                      return ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: CircleAvatar(
+                                            backgroundColor:
+                                                colors.panel.withOpacity(.72),
+                                            child: Icon(_poiIcon(place.type),
+                                                color: colors.green)),
+                                        title: Text(place.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                color: colors.primaryText,
+                                                fontWeight: FontWeight.w800)),
+                                        subtitle: Text(
+                                            _labelForKind(place.type),
+                                            style: TextStyle(
+                                                color: colors.secondaryText)),
+                                        trailing: PopupMenuButton<String>(
+                                          icon: Icon(Icons.more_vert,
+                                              color: colors.secondaryText),
+                                          onSelected: (action) async {
+                                            if (action == 'edit') {
+                                              final edited =
+                                                  await _editFavorite(place);
+                                              if (edited == null) return;
+                                              await _service.savePlace(edited);
+                                              favorites = favorites
+                                                  .map((item) =>
+                                                      item.id == edited.id
+                                                          ? edited
+                                                          : item)
+                                                  .toList();
+                                            } else {
+                                              await _service
+                                                  .deletePlace(place.id);
+                                              favorites = favorites
+                                                  .where((item) =>
+                                                      item.id != place.id)
+                                                  .toList();
+                                            }
+                                            if (!mounted) return;
+                                            setState(
+                                                () => _places = [...favorites]);
+                                            setSheetState(() {});
+                                          },
+                                          itemBuilder: (_) => const [
+                                            PopupMenuItem(
+                                                value: 'edit',
+                                                child:
+                                                    Text('Editar categoria')),
+                                            PopupMenuItem(
+                                                value: 'delete',
+                                                child: Text('Excluir'))
+                                          ],
+                                        ),
+                                        onTap: () {
+                                          Navigator.pop(sheetContext);
+                                          _selectDestination(
+                                              provider,
+                                              MapDestination(
+                                                  name: place.name,
+                                                  position: place.position,
+                                                  kind: place.type));
+                                        },
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1310,6 +1380,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         );
       },
     );
+    searchController.dispose();
   }
 
   @override
@@ -1545,55 +1616,55 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                  CheckboxListTile(
-                    value: showFuel,
-                    onChanged: (value) =>
-                        setDialogState(() => showFuel = value ?? true),
-                    secondary: const Icon(Icons.local_gas_station),
-                    title: const Text('Postos'),
-                  ),
-                  CheckboxListTile(
-                    value: showPharmacy,
-                    onChanged: (value) =>
-                        setDialogState(() => showPharmacy = value ?? true),
-                    secondary: const Icon(Icons.local_pharmacy),
-                    title: const Text('Farmacias'),
-                  ),
-                  CheckboxListTile(
-                    value: showSupermarket,
-                    onChanged: (value) =>
-                        setDialogState(() => showSupermarket = value ?? true),
-                    secondary: const Icon(Icons.shopping_cart),
-                    title: const Text('Supermercados'),
-                  ),
-                  CheckboxListTile(
-                    value: showLodging,
-                    onChanged: (value) =>
-                        setDialogState(() => showLodging = value ?? true),
-                    secondary: const Icon(Icons.hotel),
-                    title: const Text('Pousadas, hotéis e cabanas'),
-                  ),
-                  CheckboxListTile(
-                    value: showCamping,
-                    onChanged: (value) =>
-                        setDialogState(() => showCamping = value ?? true),
-                    secondary: const Icon(Icons.park),
-                    title: const Text('Campings e cachoeiras'),
-                  ),
-                  CheckboxListTile(
-                    value: showTourism,
-                    onChanged: (value) =>
-                        setDialogState(() => showTourism = value ?? true),
-                    secondary: const Icon(Icons.attractions),
-                    title: const Text('Turismo, praias e parques'),
-                  ),
-                  CheckboxListTile(
-                    value: showServices,
-                    onChanged: (value) =>
-                        setDialogState(() => showServices = value ?? true),
-                    secondary: const Icon(Icons.category),
-                    title: const Text('Veterinários, lojas e serviços'),
-                  ),
+                      CheckboxListTile(
+                        value: showFuel,
+                        onChanged: (value) =>
+                            setDialogState(() => showFuel = value ?? true),
+                        secondary: const Icon(Icons.local_gas_station),
+                        title: const Text('Postos'),
+                      ),
+                      CheckboxListTile(
+                        value: showPharmacy,
+                        onChanged: (value) =>
+                            setDialogState(() => showPharmacy = value ?? true),
+                        secondary: const Icon(Icons.local_pharmacy),
+                        title: const Text('Farmacias'),
+                      ),
+                      CheckboxListTile(
+                        value: showSupermarket,
+                        onChanged: (value) => setDialogState(
+                            () => showSupermarket = value ?? true),
+                        secondary: const Icon(Icons.shopping_cart),
+                        title: const Text('Supermercados'),
+                      ),
+                      CheckboxListTile(
+                        value: showLodging,
+                        onChanged: (value) =>
+                            setDialogState(() => showLodging = value ?? true),
+                        secondary: const Icon(Icons.hotel),
+                        title: const Text('Pousadas, hotéis e cabanas'),
+                      ),
+                      CheckboxListTile(
+                        value: showCamping,
+                        onChanged: (value) =>
+                            setDialogState(() => showCamping = value ?? true),
+                        secondary: const Icon(Icons.park),
+                        title: const Text('Campings e cachoeiras'),
+                      ),
+                      CheckboxListTile(
+                        value: showTourism,
+                        onChanged: (value) =>
+                            setDialogState(() => showTourism = value ?? true),
+                        secondary: const Icon(Icons.attractions),
+                        title: const Text('Turismo, praias e parques'),
+                      ),
+                      CheckboxListTile(
+                        value: showServices,
+                        onChanged: (value) =>
+                            setDialogState(() => showServices = value ?? true),
+                        secondary: const Icon(Icons.category),
+                        title: const Text('Veterinários, lojas e serviços'),
+                      ),
                     ],
                   ),
                 ),
@@ -2004,29 +2075,35 @@ class _BottomRoutePanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   if (favorites.isNotEmpty) ...[
-                    SizedBox(
-                      height: 38,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemBuilder: (context, index) {
-                          final place = favorites[index];
-                          final destination = MapDestination(
-                            name: place.name,
-                            position: place.position,
-                            kind: place.type,
-                          );
-                          return ActionChip(
-                            avatar: Icon(
-                              _iconFor(place.type),
-                              size: 16,
-                              color: colors.green,
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: onShowFavorites,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: colors.panel.withOpacity(.7),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: colors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.bookmark, color: colors.green, size: 20),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                '${favorites.length} locais salvos • favoritos, rotas e categorias',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: colors.primaryText,
+                                    fontWeight: FontWeight.w700),
+                              ),
                             ),
-                            label: Text(place.name),
-                            onPressed: () => onSelect(destination),
-                          );
-                        },
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemCount: favorites.length,
+                            Icon(Icons.chevron_right,
+                                color: colors.secondaryText),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),

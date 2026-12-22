@@ -86,7 +86,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () async {
+              await AppUpdateService.instance.rememberDismissed(update);
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+            },
             child: const Text('Depois'),
           ),
           FilledButton(
