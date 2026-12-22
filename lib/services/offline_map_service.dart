@@ -83,7 +83,14 @@ class OfflineMapService {
 
   Future<void> savePlace(SavedMapPlace place) async {
     final places = await loadPlaces();
-    final filtered = places.where((item) => item.id != place.id).toList()
+    final filtered = places
+        .where(
+          (item) =>
+              item.id != place.id &&
+              (item.name != place.name ||
+                  (item.position - place.position).distance > 0.000001),
+        )
+        .toList()
       ..add(place);
     await _savePlaces(filtered);
   }
@@ -319,6 +326,10 @@ class OfflineMapService {
   node["amenity"="fuel"]($south,$west,$north,$east);
   node["amenity"="pharmacy"]($south,$west,$north,$east);
   node["shop"="supermarket"]($south,$west,$north,$east);
+  nwr["amenity"~"veterinary|restaurant|hospital|clinic|bank|school|police|parking|car_repair|post_office|cafe"]($south,$west,$north,$east);
+  nwr["shop"~"supermarket|bakery|car_repair"]($south,$west,$north,$east);
+  nwr["healthcare"]($south,$west,$north,$east);
+  nwr["addr:housenumber"]($south,$west,$north,$east);
   way["amenity"="fuel"]($south,$west,$north,$east);
   way["amenity"="pharmacy"]($south,$west,$north,$east);
   way["shop"="supermarket"]($south,$west,$north,$east);
@@ -423,25 +434,41 @@ out skel qt;
           position: position,
         );
         stations.add(station);
-        pois.add(MapPoi.fromFuelStation(station));
-      } else if (tags?['amenity'] == 'pharmacy') {
         pois.add(
           MapPoi(
-            name: (tags?['name'] as String?) ?? 'Farmacia',
-            brand: tags?['brand'] as String?,
-            kind: 'farmacia',
+            name: station.name,
+            brand: station.brand,
+            kind: 'posto',
+            address: _formatAddress(tags),
             position: position,
           ),
         );
-      } else if (tags?['shop'] == 'supermarket') {
-        pois.add(
-          MapPoi(
-            name: (tags?['name'] as String?) ?? 'Supermercado',
-            brand: tags?['brand'] as String?,
-            kind: 'supermercado',
-            position: position,
-          ),
-        );
+      } else {
+        final kind = _poiKind(tags);
+        final address = _formatAddress(tags);
+        final name = (tags?['name'] as String?)?.trim();
+        if (kind != null) {
+          pois.add(
+            MapPoi(
+              name: name?.isNotEmpty == true ? name! : _defaultPoiName(kind),
+              brand: tags?['brand'] as String?,
+              kind: kind,
+              address: address,
+              position: position,
+            ),
+          );
+        } else if (address != null &&
+            ((name?.isNotEmpty ?? false) ||
+                tags?['addr:housenumber'] != null)) {
+          pois.add(
+            MapPoi(
+              name: name?.isNotEmpty == true ? name! : address,
+              kind: 'endereco',
+              address: address,
+              position: position,
+            ),
+          );
+        }
       }
     }
 
@@ -482,6 +509,67 @@ out skel qt;
       fuelStations: stations,
       pointsOfInterest: pois,
     );
+  }
+
+  String? _poiKind(Map<String, dynamic>? tags) {
+    if (tags == null) return null;
+    final amenity = (tags['amenity'] as String?)?.toLowerCase();
+    final shop = (tags['shop'] as String?)?.toLowerCase();
+    final healthcare = (tags['healthcare'] as String?)?.toLowerCase();
+
+    if (amenity == 'pharmacy') return 'farmacia';
+    if (amenity == 'veterinary' || healthcare == 'veterinary') {
+      return 'veterinario';
+    }
+    if (amenity == 'restaurant' || amenity == 'cafe') return 'restaurante';
+    if (amenity == 'hospital' || amenity == 'clinic' || healthcare != null) {
+      return 'hospital';
+    }
+    if (amenity == 'bank') return 'banco';
+    if (amenity == 'school') return 'escola';
+    if (amenity == 'car_repair' || shop == 'car_repair') return 'oficina';
+    if (shop == 'supermarket') return 'supermercado';
+    if (amenity == 'fuel') return 'posto';
+    return null;
+  }
+
+  String _defaultPoiName(String kind) {
+    switch (kind) {
+      case 'farmacia':
+        return 'Farmácia';
+      case 'veterinario':
+        return 'Veterinário';
+      case 'restaurante':
+        return 'Restaurante';
+      case 'hospital':
+        return 'Hospital';
+      case 'banco':
+        return 'Banco';
+      case 'escola':
+        return 'Escola';
+      case 'oficina':
+        return 'Oficina';
+      case 'supermercado':
+        return 'Supermercado';
+      default:
+        return 'Local';
+    }
+  }
+
+  String? _formatAddress(Map<String, dynamic>? tags) {
+    if (tags == null) return null;
+    final street = (tags['addr:street'] as String?)?.trim();
+    final number = (tags['addr:housenumber'] as String?)?.trim();
+    final neighborhood = (tags['addr:suburb'] as String?)?.trim();
+    final parts = <String>[];
+    if (street != null && street.isNotEmpty) {
+      parts.add(number == null || number.isEmpty ? street : '$street, $number');
+    } else if (number != null && number.isNotEmpty) {
+      parts.add('Nº $number');
+    }
+    if (neighborhood != null && neighborhood.isNotEmpty)
+      parts.add(neighborhood);
+    return parts.isEmpty ? null : parts.join(' • ');
   }
 
   int _onewayDirection(Map<String, dynamic>? tags) {

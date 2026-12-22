@@ -66,11 +66,13 @@ class MapPoi {
     required this.kind,
     required this.position,
     this.brand,
+    this.address,
   });
 
   final String name;
   final String kind;
   final String? brand;
+  final String? address;
   final Offset position;
 
   factory MapPoi.fromFuelStation(FuelStation station) {
@@ -91,6 +93,7 @@ class MapPoi {
       name: (json['n'] as String?) ?? 'Local',
       kind: (json['k'] as String?) ?? 'local',
       brand: json['b'] as String?,
+      address: json['a'] as String?,
       position: Offset(lon, lat),
     );
   }
@@ -100,6 +103,7 @@ class MapPoi {
       'n': name,
       'k': kind,
       if (brand != null && brand!.trim().isNotEmpty) 'b': brand,
+      if (address != null && address!.trim().isNotEmpty) 'a': address,
       'p': [position.dy, position.dx],
     };
   }

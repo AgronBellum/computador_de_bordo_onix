@@ -533,13 +533,17 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       );
     }
 
-    for (final poi in _visiblePois(map)) {
-      final haystack = _normalizeSearch('${poi.name} ${poi.brand ?? ''}');
+    for (final poi in map.pointsOfInterest) {
+      final haystack = _normalizeSearch(
+        '${poi.name} ${poi.brand ?? ''} ${poi.address ?? ''} ${_labelForKind(poi.kind)}',
+      );
       if (!haystack.contains(query)) continue;
       add(
         _MapSearchResult(
           name: poi.name,
-          subtitle: _labelForKind(poi.kind),
+          subtitle: poi.address?.trim().isNotEmpty == true
+              ? '${_labelForKind(poi.kind)} • ${poi.address}'
+              : _labelForKind(poi.kind),
           kind: poi.kind,
           icon: _poiIcon(poi.kind),
           position: poi.position,
@@ -564,13 +568,31 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
     for (final road in map.roads) {
       final name = road.name?.trim();
       if (name == null || name.length < 2 || road.points.isEmpty) continue;
-      if (!_normalizeSearch(name).contains(query)) continue;
+      final number =
+          RegExp(r'\b\d+[a-zA-Z]?\b').firstMatch(_searchQuery)?.group(0);
+      final queryWithoutNumber = number == null
+          ? query
+          : _normalizeSearch(_searchQuery.replaceFirst(number, ' ')).trim();
+      final roadQuery = queryWithoutNumber
+          .replaceFirst(
+            RegExp(r'^(rua|r\.|avenida|av\.|travessa|tv\.|estrada|rodovia)\s+'),
+            '',
+          )
+          .trim();
+      if (roadQuery.isEmpty) continue;
+      final roadName = _normalizeSearch(name);
+      final tokens = roadQuery.split(' ').where((token) => token.isNotEmpty);
+      if (!roadName.contains(roadQuery) &&
+          !tokens.every((token) => roadName.contains(token))) {
+        continue;
+      }
+      final addressName = number == null ? name : '$name, $number';
       add(
         _MapSearchResult(
-          name: name,
-          subtitle: 'Rua',
-          kind: 'rua',
-          icon: Icons.alt_route,
+          name: addressName,
+          subtitle: number == null ? 'Rua' : 'Endereço aproximado na rua',
+          kind: number == null ? 'rua' : 'endereco',
+          icon: number == null ? Icons.alt_route : Icons.location_on,
           position: road.points[road.points.length ~/ 2],
         ),
       );
@@ -602,6 +624,29 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
     );
   }
 
+  Future<void> _saveSearchResult(_MapSearchResult result) async {
+    await _savePlaceFromDestination(
+      MapDestination(
+        name: result.name,
+        position: result.position,
+        kind: result.kind,
+      ),
+      type: _favoriteType(result.kind),
+    );
+  }
+
+  String _favoriteType(String kind) {
+    const supported = {
+      'casa',
+      'trabalho',
+      'posto',
+      'mercado',
+      'supermercado',
+      'farmacia',
+    };
+    return supported.contains(kind) ? kind : 'favorito';
+  }
+
   String _labelForKind(String kind) {
     switch (kind) {
       case 'casa':
@@ -610,6 +655,20 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
         return 'Trabalho';
       case 'posto':
         return 'Posto';
+      case 'veterinario':
+        return 'Veterinário';
+      case 'restaurante':
+        return 'Restaurante';
+      case 'hospital':
+        return 'Hospital';
+      case 'oficina':
+        return 'Oficina';
+      case 'banco':
+        return 'Banco';
+      case 'escola':
+        return 'Escola';
+      case 'endereco':
+        return 'Endereço';
       case 'farmacia':
         return 'Farmacia';
       case 'supermercado':
@@ -685,6 +744,13 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                             poi.brand!,
                             style: TextStyle(color: colors.secondaryText),
                           ),
+                        if (poi.address != null && poi.address!.isNotEmpty)
+                          Text(
+                            poi.address!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: colors.secondaryText),
+                          ),
                       ],
                     ),
                   ),
@@ -744,8 +810,23 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       case 'rua':
         return Icons.alt_route;
       case 'posto':
-      default:
         return Icons.local_gas_station;
+      case 'veterinario':
+        return Icons.pets;
+      case 'restaurante':
+        return Icons.restaurant;
+      case 'hospital':
+        return Icons.local_hospital;
+      case 'oficina':
+        return Icons.car_repair;
+      case 'banco':
+        return Icons.account_balance;
+      case 'escola':
+        return Icons.school;
+      case 'endereco':
+        return Icons.location_on;
+      default:
+        return Icons.place;
     }
   }
 
@@ -838,6 +919,129 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
               ),
             ),
           ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showFavorites(AppProvider provider) async {
+    var favorites = [..._places];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final colors = _MapColors.of(sheetContext);
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return Padding(
+              padding: const EdgeInsets.all(12),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.panel,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: colors.border),
+                ),
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.star, color: colors.green),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Favoritos offline',
+                              style: TextStyle(
+                                color: colors.primaryText,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (favorites.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
+                            child: Text(
+                              'Nenhum favorito salvo neste aparelho.',
+                              style: TextStyle(color: colors.secondaryText),
+                            ),
+                          )
+                        else
+                          Flexible(
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: favorites.length,
+                              separatorBuilder: (_, __) => Divider(
+                                height: 1,
+                                color: colors.border,
+                              ),
+                              itemBuilder: (context, index) {
+                                final place = favorites[index];
+                                return ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    _poiIcon(place.type),
+                                    color: colors.green,
+                                  ),
+                                  title: Text(
+                                    place.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: colors.primaryText,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    _labelForKind(place.type),
+                                    style: TextStyle(
+                                      color: colors.secondaryText,
+                                    ),
+                                  ),
+                                  trailing: IconButton(
+                                    tooltip: 'Excluir favorito',
+                                    icon: Icon(
+                                      Icons.delete_outline,
+                                      color: colors.warning,
+                                    ),
+                                    onPressed: () async {
+                                      await _service.deletePlace(place.id);
+                                      favorites = favorites
+                                          .where((item) => item.id != place.id)
+                                          .toList();
+                                      if (!mounted) return;
+                                      setState(() => _places = [...favorites]);
+                                      setSheetState(() {});
+                                    },
+                                  ),
+                                  onTap: () {
+                                    Navigator.pop(sheetContext);
+                                    _selectDestination(
+                                      provider,
+                                      MapDestination(
+                                        name: place.name,
+                                        position: place.position,
+                                        kind: place.type,
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -949,6 +1153,12 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                         tooltip: 'Mapas baixados',
                         onTap: _showMapManager,
                       ),
+                      const SizedBox(height: 8),
+                      _MapFab(
+                        icon: Icons.star,
+                        tooltip: 'Favoritos offline',
+                        onTap: () => _showFavorites(provider),
+                      ),
                     ],
                   ),
                 ),
@@ -980,6 +1190,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                       setState(() => _searchQuery = '');
                     },
                     onSelect: (result) => _selectSearchResult(provider, result),
+                    onSave: _saveSearchResult,
                   ),
                 ),
                 Positioned(
@@ -1013,6 +1224,7 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
                             setState(() => _routePanelCollapsed = true);
                           },
                           onAddPlace: () => _addCurrentPlace(provider),
+                          onShowFavorites: () => _showFavorites(provider),
                           onNearestFuel: () => _routeToNearestFuel(provider),
                           onSelect: (destination) =>
                               _selectDestination(provider, destination),
@@ -1112,6 +1324,7 @@ class _MapSearchOverlay extends StatelessWidget {
     required this.onChanged,
     required this.onClear,
     required this.onSelect,
+    required this.onSave,
   });
 
   final _MapColors colors;
@@ -1121,6 +1334,7 @@ class _MapSearchOverlay extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
   final ValueChanged<_MapSearchResult> onSelect;
+  final ValueChanged<_MapSearchResult> onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -1141,7 +1355,7 @@ class _MapSearchOverlay extends StatelessWidget {
             ),
             decoration: InputDecoration(
               isDense: true,
-              hintText: 'Pesquisar rua ou cidade',
+              hintText: 'Buscar rua, endereço ou local',
               hintStyle: TextStyle(color: colors.secondaryText),
               prefixIcon: Icon(Icons.search, color: colors.blue),
               suffixIcon: query.isEmpty
@@ -1219,6 +1433,12 @@ class _MapSearchOverlay extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: colors.secondaryText),
+                            ),
+                            trailing: IconButton(
+                              tooltip: 'Salvar favorito',
+                              icon:
+                                  Icon(Icons.star_border, color: colors.green),
+                              onPressed: () => onSave(result),
                             ),
                             onTap: () => onSelect(result),
                           );
@@ -1384,6 +1604,7 @@ class _BottomRoutePanel extends StatelessWidget {
     required this.message,
     required this.onMinimize,
     required this.onAddPlace,
+    required this.onShowFavorites,
     required this.onNearestFuel,
     required this.onSelect,
   });
@@ -1402,6 +1623,7 @@ class _BottomRoutePanel extends StatelessWidget {
   final String? message;
   final VoidCallback onMinimize;
   final VoidCallback onAddPlace;
+  final VoidCallback onShowFavorites;
   final VoidCallback onNearestFuel;
   final ValueChanged<MapDestination> onSelect;
 
@@ -1454,6 +1676,12 @@ class _BottomRoutePanel extends StatelessWidget {
                         onPressed: onAddPlace,
                         icon: const Icon(Icons.add_location_alt, size: 18),
                         label: const Text('SALVAR LOCAL'),
+                      ),
+                      IconButton(
+                        tooltip: 'Abrir favoritos',
+                        onPressed: onShowFavorites,
+                        icon: const Icon(Icons.star),
+                        color: colors.green,
                       ),
                       TextButton.icon(
                         onPressed: onNearestFuel,
@@ -1964,8 +2192,23 @@ class _FullscreenMapPainter extends CustomPainter {
       case 'supermercado':
         return Icons.shopping_cart;
       case 'posto':
-      default:
         return Icons.local_gas_station;
+      case 'veterinario':
+        return Icons.pets;
+      case 'restaurante':
+        return Icons.restaurant;
+      case 'hospital':
+        return Icons.local_hospital;
+      case 'oficina':
+        return Icons.car_repair;
+      case 'banco':
+        return Icons.account_balance;
+      case 'escola':
+        return Icons.school;
+      case 'endereco':
+        return Icons.location_on;
+      default:
+        return Icons.place;
     }
   }
 
@@ -2381,7 +2624,29 @@ String _normalizeSearch(String value) {
   replacements.forEach((from, to) {
     normalized = normalized.replaceAll(from, to);
   });
-  return normalized;
+  const accents = {
+    'á': 'a',
+    'à': 'a',
+    'ã': 'a',
+    'â': 'a',
+    'ä': 'a',
+    'é': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'í': 'i',
+    'ï': 'i',
+    'ó': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ú': 'u',
+    'ü': 'u',
+    'ç': 'c',
+  };
+  accents.forEach((from, to) {
+    normalized = normalized.replaceAll(from, to);
+  });
+  return normalized.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 }
 
 class _MapColors {
