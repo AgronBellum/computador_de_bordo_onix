@@ -421,7 +421,10 @@ class AppProvider extends ChangeNotifier {
       final previous = _lastEcuSampleAt;
       if (previous != null) {
         final seconds = now.difference(previous).inMilliseconds / 1000;
-        if (seconds > 0 && seconds <= 3) {
+        // O ciclo completo tem vários PIDs e pode levar mais de 3 s em um
+        // ELM327 lento. Descartar esse intervalo fazia a média OBD nunca
+        // acumular combustível suficiente.
+        if (seconds > 0 && seconds <= 15) {
           _ecuFuelConsumedSinceBaseline += ecuRate * seconds / 3600;
         }
       }

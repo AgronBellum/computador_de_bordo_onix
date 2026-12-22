@@ -33,6 +33,10 @@ class ObdBackgroundService extends ChangeNotifier {
   String _intakeTemperature = '--';
   String _shortFuelTrim = '--';
   String _longFuelTrim = '--';
+  String _maf = '--';
+  String _timingAdvance = '--';
+  String _o2Sensor1 = '--';
+  String _o2Sensor2 = '--';
   String _fuelRate = '--';
   String _calculatedConsumption = '--';
   String _consumptionSource = 'Aguardando dados';
@@ -41,6 +45,8 @@ class ObdBackgroundService extends ChangeNotifier {
   double? _intakeTemperatureC;
   double? _shortFuelTrimPercent;
   double? _longFuelTrimPercent;
+  double? _mafGramsPerSecond;
+  final List<double> _fuelSamples = <double>[];
   String _lastResponse = '--';
 
   static const List<String> _startupSequence = ['ATSP6', '0100'];
@@ -51,6 +57,7 @@ class ObdBackgroundService extends ChangeNotifier {
     '0104',
     '010B',
     '010F',
+    '0110',
     '0106',
     '0107',
     '012F',
@@ -70,10 +77,16 @@ class ObdBackgroundService extends ChangeNotifier {
   String get intakeTemperature => _intakeTemperature;
   String get shortFuelTrim => _shortFuelTrim;
   String get longFuelTrim => _longFuelTrim;
+  String get maf => _maf;
+  String get timingAdvance => _timingAdvance;
+  String get o2Sensor1 => _o2Sensor1;
+  String get o2Sensor2 => _o2Sensor2;
   String get fuelRate => _fuelRate;
   String get calculatedConsumption => _calculatedConsumption;
   String get consumptionSource => _consumptionSource;
   String get lastResponse => _lastResponse;
+  Set<String> get enabledPidCommands =>
+      Set<String>.unmodifiable(_enabledPidCommands);
 
   Future<void> ensureStarted({bool force = false}) async {
     if (_userStopped && !force) return;
@@ -300,6 +313,27 @@ class ObdBackgroundService extends ChangeNotifier {
           _intakeTemperature = _intakeTemperatureC!.toStringAsFixed(0);
         }
         break;
+      case '0110':
+        if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x10) {
+          _mafGramsPerSecond = ((bytes[2] * 256) + bytes[3]) / 100.0;
+          _maf = _mafGramsPerSecond!.toStringAsFixed(2);
+        }
+        break;
+      case '010E':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x0E) {
+          _timingAdvance = (bytes[2] / 2 - 64).toStringAsFixed(1);
+        }
+        break;
+      case '0114':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x14) {
+          _o2Sensor1 = (bytes[2] * 0.005).toStringAsFixed(3);
+        }
+        break;
+      case '0115':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x15) {
+          _o2Sensor2 = (bytes[2] * 0.005).toStringAsFixed(3);
+        }
+        break;
       case '0106':
         if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x06) {
           _shortFuelTrimPercent = (bytes[2] - 128) * 100 / 128;
@@ -337,12 +371,7 @@ class ObdBackgroundService extends ChangeNotifier {
     final speed = double.tryParse(_speed);
     final intakeTemperature = _intakeTemperatureC;
     final mapKpa = _mapKpa;
-    if (rpm == null ||
-        speed == null ||
-        intakeTemperature == null ||
-        mapKpa == null ||
-        rpm <= 0 ||
-        mapKpa <= 0) {
+    if (rpm == null || speed == null || rpm <= 0) {
       return;
     }
 
@@ -352,21 +381,31 @@ class ObdBackgroundService extends ChangeNotifier {
     // etanol. A ECU corrige a mistura pelos trims quando esses PIDs existem.
     const stoichAfr = 14.7;
     const fuelDensityGramsPerLiter = 740.0;
-    final airMassGramsPerSecond = mapKpa *
-        displacementLiters *
-        volumetricEfficiency *
-        rpm /
-        (120 * 0.287 * (intakeTemperature + 273.15));
     final trim = ((_shortFuelTrimPercent ?? 0) + (_longFuelTrimPercent ?? 0))
         .clamp(-25.0, 25.0);
-    final fuelMassGramsPerSecond =
-        airMassGramsPerSecond / stoichAfr * (1 + trim / 100);
+    double fuelMassGramsPerSecond;
+    if (_mafGramsPerSecond != null && _mafGramsPerSecond! > 0) {
+      fuelMassGramsPerSecond =
+          _mafGramsPerSecond! / stoichAfr * (1 + trim / 100);
+      _consumptionSource = 'MAF + trims (gasolina)';
+    } else {
+      if (intakeTemperature == null || mapKpa == null || mapKpa <= 0) {
+        return;
+      }
+      final airMassGramsPerSecond = mapKpa *
+          displacementLiters *
+          volumetricEfficiency *
+          rpm /
+          (120 * 0.287 * (intakeTemperature + 273.15));
+      fuelMassGramsPerSecond =
+          airMassGramsPerSecond / stoichAfr * (1 + trim / 100);
+      _consumptionSource = 'MAP + IAT + trims (gasolina)';
+    }
     final litersPerHour =
         fuelMassGramsPerSecond * 3600 / fuelDensityGramsPerLiter;
     if (!litersPerHour.isFinite || litersPerHour <= 0) return;
 
     _fuelRate = litersPerHour.toStringAsFixed(2);
-    _consumptionSource = 'MAP + IAT + trims (gasolina)';
     if (speed >= 5) {
       final consumption = speed / litersPerHour;
       if (consumption.isFinite && consumption >= 1 && consumption <= 40) {
@@ -381,9 +420,18 @@ class ObdBackgroundService extends ChangeNotifier {
   // é uma leitura instantânea, então não deve ser exibido diretamente.
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
+    _fuelSamples.add(raw);
+    if (_fuelSamples.length > 7) _fuelSamples.removeAt(0);
+    final ordered = List<double>.from(_fuelSamples)..sort();
+    final median = ordered[ordered.length ~/ 2];
     final previous = _filteredFuelPercent;
-    final filtered =
-        previous == null ? raw : previous + (raw - previous) * 0.16;
+    final largeChange = previous != null && (median - previous).abs() > 8;
+    final stableNewLevel = _fuelSamples.length >= 5 &&
+        _fuelSamples.every((sample) => (sample - median).abs() <= 2.5);
+    if (largeChange && !stableNewLevel) return;
+    final filtered = previous == null || stableNewLevel
+        ? median
+        : previous + (median - previous) * 0.08;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
     if (!_consumptionSource.contains('MAP')) {

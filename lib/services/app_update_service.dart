@@ -53,11 +53,11 @@ class AppUpdateService {
 
       final assets = (release['assets'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>();
-      final apk = assets.firstWhere(
-        (asset) =>
-            (asset['name'] as String? ?? '').toLowerCase().endsWith('.apk'),
-        orElse: () => <String, dynamic>{},
-      );
+      final apkAssets = assets.where((asset) {
+        return (asset['name'] as String? ?? '').toLowerCase().endsWith('.apk');
+      }).toList(growable: false);
+      final abis = await _supportedAbis();
+      final apk = _selectApk(apkAssets, abis);
       final downloadUrl = apk['browser_download_url'] as String?;
       if (downloadUrl == null || downloadUrl.isEmpty) return null;
 
@@ -72,6 +72,34 @@ class AppUpdateService {
       // A falha de internet nunca deve atrapalhar o uso do computador de bordo.
       return null;
     }
+  }
+
+  Future<List<String>> _supportedAbis() async {
+    try {
+      final result = await _nativeChannel.invokeMethod<List<dynamic>>(
+        'getSupportedAbis',
+      );
+      return (result ?? const [])
+          .whereType<String>()
+          .map((abi) => abi.toLowerCase())
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Map<String, dynamic> _selectApk(
+    List<Map<String, dynamic>> assets,
+    List<String> abis,
+  ) {
+    for (final abi in abis) {
+      for (final asset in assets) {
+        final name = (asset['name'] as String? ?? '').toLowerCase();
+        if (name.contains(abi)) return asset;
+      }
+    }
+    // Fallback para versões antigas do Release que ainda tenham apenas um APK.
+    return assets.isEmpty ? <String, dynamic>{} : assets.first;
   }
 
   Future<void> downloadAndInstall(AppUpdateInfo update) async {

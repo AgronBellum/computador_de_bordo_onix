@@ -64,7 +64,12 @@ class _ComputerScreenState extends State<ComputerScreen>
   String _intakeTemperature = '--';
   String _shortFuelTrim = '--';
   String _longFuelTrim = '--';
+  String _maf = '--';
+  String _timingAdvance = '--';
+  String _o2Sensor1 = '--';
+  String _o2Sensor2 = '--';
   double? _filteredFuelPercent;
+  final List<double> _fuelSamples = <double>[];
 
   final List<String> _log = [];
   final Set<String> _enabledPidCommands = {};
@@ -93,8 +98,12 @@ class _ComputerScreenState extends State<ComputerScreen>
     _ObdCommandSpec('0104', 'Carga do motor'),
     _ObdCommandSpec('010B', 'Pressao MAP'),
     _ObdCommandSpec('010F', 'Temperatura do ar'),
+    _ObdCommandSpec('0110', 'Fluxo de ar MAF'),
+    _ObdCommandSpec('010E', 'Avanco de ignicao'),
     _ObdCommandSpec('0106', 'Ajuste combustivel curto'),
     _ObdCommandSpec('0107', 'Ajuste combustivel longo'),
+    _ObdCommandSpec('0114', 'Sonda lambda B1S1'),
+    _ObdCommandSpec('0115', 'Sonda lambda B1S2'),
     _ObdCommandSpec('0111', 'Posição do acelerador'),
     _ObdCommandSpec('0142', 'Tensão do módulo'),
     _ObdCommandSpec('012F', 'Nivel de combustivel'),
@@ -112,6 +121,7 @@ class _ComputerScreenState extends State<ComputerScreen>
     '0104',
     '010B',
     '010F',
+    '0110',
     '0106',
     '0107',
     '012F',
@@ -162,6 +172,13 @@ class _ComputerScreenState extends State<ComputerScreen>
       _intakeTemperature = background.intakeTemperature;
       _shortFuelTrim = background.shortFuelTrim;
       _longFuelTrim = background.longFuelTrim;
+      _maf = background.maf;
+      _timingAdvance = background.timingAdvance;
+      _o2Sensor1 = background.o2Sensor1;
+      _o2Sensor2 = background.o2Sensor2;
+      _enabledPidCommands
+        ..clear()
+        ..addAll(background.enabledPidCommands);
       if (background.connected) {
         _basicPidsUnlocked = true;
       }
@@ -811,6 +828,26 @@ class _ComputerScreenState extends State<ComputerScreen>
           _shortFuelTrim = ((bytes[2] - 128) * 100 / 128).toStringAsFixed(1);
         }
         break;
+      case '0110':
+        if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x10) {
+          _maf = (((bytes[2] * 256) + bytes[3]) / 100).toStringAsFixed(2);
+        }
+        break;
+      case '010E':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x0E) {
+          _timingAdvance = (bytes[2] / 2 - 64).toStringAsFixed(1);
+        }
+        break;
+      case '0114':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x14) {
+          _o2Sensor1 = (bytes[2] * 0.005).toStringAsFixed(3);
+        }
+        break;
+      case '0115':
+        if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x15) {
+          _o2Sensor2 = (bytes[2] * 0.005).toStringAsFixed(3);
+        }
+        break;
       case '0107':
         value = _pidValue(bytes, 0x07, 1);
         if (value != null) {
@@ -859,9 +896,18 @@ class _ComputerScreenState extends State<ComputerScreen>
 
   void _updateFilteredFuel(double rawPercent) {
     final raw = rawPercent.clamp(0.0, 100.0);
+    _fuelSamples.add(raw);
+    if (_fuelSamples.length > 7) _fuelSamples.removeAt(0);
+    final ordered = List<double>.from(_fuelSamples)..sort();
+    final median = ordered[ordered.length ~/ 2];
     final previous = _filteredFuelPercent;
-    final filtered =
-        previous == null ? raw : previous + (raw - previous) * 0.16;
+    final largeChange = previous != null && (median - previous).abs() > 8;
+    final stableNewLevel = _fuelSamples.length >= 5 &&
+        _fuelSamples.every((sample) => (sample - median).abs() <= 2.5);
+    if (largeChange && !stableNewLevel) return;
+    final filtered = previous == null || stableNewLevel
+        ? median
+        : previous + (median - previous) * 0.08;
     _filteredFuelPercent = filtered;
     _fuelLevel = filtered.toStringAsFixed(1);
   }

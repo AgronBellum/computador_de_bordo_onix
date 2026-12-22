@@ -150,6 +150,22 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "onyx_gps/app_update")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getSupportedAbis" -> result.success(Build.SUPPORTED_ABIS.toList())
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("missing_apk", "Arquivo APK ausente", null)
+                        } else {
+                            installApk(path, result)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     private fun installApk(path: String, result: MethodChannel.Result) {
