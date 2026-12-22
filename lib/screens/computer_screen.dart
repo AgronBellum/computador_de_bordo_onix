@@ -48,6 +48,7 @@ class _ComputerScreenState extends State<ComputerScreen>
   int _intervalMs = 500;
   bool _autoStartupDone = false;
   bool _userStoppedObd = false;
+  bool _showEngineLoad = true;
 
   String _connectionStatus = 'Bluetooth aguardando ELM327';
   String _protocol = 'Não detectado';
@@ -1473,10 +1474,15 @@ class _ComputerScreenState extends State<ComputerScreen>
                   instantConsumption: provider.instantConsumption == null
                       ? '--'
                       : provider.instantConsumption!.toStringAsFixed(1),
-                  averageConsumption:
-                      provider.averageConsumption.toStringAsFixed(1),
+                  averageConsumption: provider.averageConsumption == null
+                      ? '--'
+                      : provider.averageConsumption!.toStringAsFixed(1),
                   consumptionSource: provider.consumptionSource,
                   fuelRate: provider.fuelRate,
+                  provider: provider,
+                  showEngineLoad: _showEngineLoad,
+                  onToggleEngineLoad: (value) =>
+                      setState(() => _showEngineLoad = value),
                   voltage: _moduleVoltage,
                   temperatureAccent: temperatureAccent,
                   fuelAccent: fuelAccent,
@@ -1668,6 +1674,9 @@ class _ProfessionalGaugePanel extends StatelessWidget {
     required this.averageConsumption,
     required this.consumptionSource,
     required this.fuelRate,
+    required this.provider,
+    required this.showEngineLoad,
+    required this.onToggleEngineLoad,
     required this.voltage,
     required this.temperatureAccent,
     required this.fuelAccent,
@@ -1685,6 +1694,9 @@ class _ProfessionalGaugePanel extends StatelessWidget {
   final String averageConsumption;
   final String consumptionSource;
   final String fuelRate;
+  final AppProvider provider;
+  final bool showEngineLoad;
+  final ValueChanged<bool> onToggleEngineLoad;
   final String voltage;
   final Color temperatureAccent;
   final Color fuelAccent;
@@ -1749,19 +1761,27 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                               ),
                               SizedBox(height: gap),
                               Expanded(
-                                child: _ProDataCard(
-                                  icon: Icons.settings_input_component,
-                                  title: 'Carga do motor',
-                                  value: load,
-                                  unit: '%',
-                                  minLabel: '0',
-                                  midLabel: '50',
-                                  maxLabel: '100',
-                                  percent: _ProGaugeMath.ratio(load, 0, 100),
-                                  accent: _green,
-                                  colors: colors,
-                                  phone: phone,
-                                ),
+                                child: showEngineLoad
+                                    ? _ProDataCard(
+                                        icon: Icons.settings_input_component,
+                                        title: 'Carga do motor',
+                                        value: load,
+                                        unit: '%',
+                                        minLabel: '0',
+                                        midLabel: '50',
+                                        maxLabel: '100',
+                                        percent: _ProGaugeMath.ratio(load, 0, 100),
+                                        accent: _green,
+                                        colors: colors,
+                                        phone: phone,
+                                      )
+                                    : _ObdDiagnosticCard(
+                                        provider: provider,
+                                        colors: colors,
+                                        phone: phone,
+                                        showEngineLoad: showEngineLoad,
+                                        onToggle: onToggleEngineLoad,
+                                      ),
                               ),
                             ],
                           ),
@@ -1847,6 +1867,67 @@ class _ProGaugeMath {
     if (parsed == null || max <= min) return 0;
     return ((parsed - min) / (max - min)).clamp(0.0, 1.0);
   }
+}
+
+class _ObdDiagnosticCard extends StatelessWidget {
+  const _ObdDiagnosticCard({
+    required this.provider,
+    required this.colors,
+    required this.phone,
+    required this.showEngineLoad,
+    required this.onToggle,
+  });
+
+  final AppProvider provider;
+  final _ComputerColors colors;
+  final bool phone;
+  final bool showEngineLoad;
+  final ValueChanged<bool> onToggle;
+
+  String _n(double? value, [int decimals = 2]) =>
+      value == null ? '--' : value.toStringAsFixed(decimals);
+
+  @override
+  Widget build(BuildContext context) {
+    final distance = provider.obdDistanceSinceBaseline;
+    final average = provider.averageConsumption;
+    return _ProGlassCard(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(phone ? 14 : 10, phone ? 10 : 7,
+            phone ? 14 : 10, phone ? 8 : 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.bug_report, color: _amber, size: phone ? 22 : 17),
+              const SizedBox(width: 7),
+              Expanded(child: Text('DIAGNÓSTICO MÉDIA OBD', style: TextStyle(
+                color: colors.secondaryText, fontSize: phone ? 13 : 10,
+                fontWeight: FontWeight.w900))),
+              Switch(
+                value: showEngineLoad,
+                onChanged: onToggle,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ]),
+            const Spacer(),
+            Text('Distância: ${_n(distance, 2)} km', style: _style()),
+            Text('Intervalo: ${_n(provider.obdLastSampleSeconds, 1)} s', style: _style()),
+            Text('L/h: ${provider.fuelRate}', style: _style()),
+            Text('Litros ECU: ${_n(provider.obdEcuFuelConsumed, 4)} L', style: _style()),
+            Text('Média OBD: ${_n(average, 1)} km/L', style: _style(accent: _amber)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  TextStyle _style({Color? accent}) => TextStyle(
+        color: accent ?? colors.primaryText,
+        fontSize: phone ? 12 : 10,
+        fontWeight: FontWeight.w700,
+        height: 1.18,
+      );
 }
 
 class _ProDataCard extends StatelessWidget {

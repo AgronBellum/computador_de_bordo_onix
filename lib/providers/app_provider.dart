@@ -108,6 +108,7 @@ class AppProvider extends ChangeNotifier {
   double? _obdAdaptiveAverage;
   double _ecuFuelConsumedSinceBaseline = 0;
   DateTime? _lastEcuSampleAt;
+  double? _lastEcuIntervalSeconds;
   int _gpsUpdateCount = 0;
   int _smartGpsAutoAttempts = 0;
   int _gpsRawPositionCount = 0;
@@ -334,24 +335,22 @@ class AppProvider extends ChangeNotifier {
   double get selectedConsumption => isAdaptiveMode
       ? adaptiveConsumption
       : (isCityMode ? _cityConsumption : _tripConsumption);
-  double get averageConsumption {
-    if (isAdaptiveMode && _obdAdaptiveAverage != null) {
-      return _obdAdaptiveAverage!;
-    }
-    final trip = _activeTrip;
-    if (trip != null &&
-        trip.distanceTraveled > 0 &&
-        trip.fuelConsumedLiters > 0) {
-      final value = trip.distanceTraveled / trip.fuelConsumedLiters;
-      if (value.isFinite && value > 0) return value;
-    }
-    return selectedConsumption;
+  /// Média real calculada pelo OBD. Não usa o consumo manual do abastecimento.
+  double? get averageConsumption {
+    final value = _obdAdaptiveAverage;
+    if (value != null && value.isFinite && value > 0) return value;
+    return null;
   }
 
   double? get instantConsumption => _instantConsumption;
   String get consumptionSource =>
       ObdBackgroundService.instance.consumptionSource;
   String get fuelRate => ObdBackgroundService.instance.fuelRate;
+  double? get obdDistanceSinceBaseline => _activeTrip == null || _obdBaselineDistanceKm == null
+      ? null
+      : _activeTrip!.distanceTraveled - _obdBaselineDistanceKm!;
+  double get obdEcuFuelConsumed => _ecuFuelConsumedSinceBaseline;
+  double? get obdLastSampleSeconds => _lastEcuIntervalSeconds;
   double get adaptiveConsumption {
     if (_obdAdaptiveAverage != null) return _obdAdaptiveAverage!;
     final trip = _activeTrip;
@@ -425,6 +424,7 @@ class AppProvider extends ChangeNotifier {
         // ELM327 lento. Descartar esse intervalo fazia a média OBD nunca
         // acumular combustível suficiente.
         if (seconds > 0 && seconds <= 15) {
+          _lastEcuIntervalSeconds = seconds;
           _ecuFuelConsumedSinceBaseline += ecuRate * seconds / 3600;
         }
       }
@@ -507,6 +507,7 @@ class AppProvider extends ChangeNotifier {
     _instantConsumption = null;
     _ecuFuelConsumedSinceBaseline = 0;
     _lastEcuSampleAt = null;
+    _lastEcuIntervalSeconds = null;
   }
 
   Future<void> _init() async {
