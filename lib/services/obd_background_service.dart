@@ -19,6 +19,7 @@ class ObdBackgroundService extends ChangeNotifier {
   bool _connected = false;
   bool _communicating = false;
   bool _userStopped = false;
+  bool _pollInFlight = false;
   int _pollIndex = 0;
 
   String _status = 'OBD aguardando';
@@ -45,6 +46,7 @@ class ObdBackgroundService extends ChangeNotifier {
   double? _intakeTemperatureC;
   double? _shortFuelTrimPercent;
   double? _longFuelTrimPercent;
+  double? _lambdaValue;
   double? _mafGramsPerSecond;
   final List<double> _fuelSamples = <double>[];
   String _lastResponse = '--';
@@ -60,6 +62,7 @@ class ObdBackgroundService extends ChangeNotifier {
     '0110',
     '0106',
     '0107',
+    '0144',
     '012F',
   ];
 
@@ -224,14 +227,48 @@ class ObdBackgroundService extends ChangeNotifier {
 
   void _startPolling() {
     _pollTimer?.cancel();
+    _pollTimer = null;
     if (!_connected || _enabledPidCommands.isEmpty || _userStopped) return;
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (!_connected || _communicating || _enabledPidCommands.isEmpty) return;
+    // ELM327s simples travam quando recebem comandos antes de terminar a
+    // resposta anterior. Uma requisição por vez e intervalo conservador.
+    _scheduleNextPoll();
+  }
+
+  void _scheduleNextPoll() {
+    if (!_connected ||
+        _communicating ||
+        _pollInFlight ||
+        _enabledPidCommands.isEmpty ||
+        _userStopped) {
+      return;
+    }
+    _pollTimer = Timer(const Duration(milliseconds: 1200), () async {
+      _pollTimer = null;
+      if (!_connected ||
+          _communicating ||
+          _pollInFlight ||
+          _enabledPidCommands.isEmpty) return;
       final commands = _enabledPidCommands.toList(growable: false);
       final command = commands[_pollIndex % commands.length];
       _pollIndex++;
-      await _sendOnce(command);
+      _pollInFlight = true;
+      try {
+        await _sendOnce(command);
+      } finally {
+        _pollInFlight = false;
+        _scheduleNextPoll();
+      }
     });
+  }
+
+  void setPidEnabled(String command, bool enabled) {
+    if (enabled) {
+      _enabledPidCommands.add(command);
+    } else {
+      _enabledPidCommands.remove(command);
+    }
+    _startPolling();
+    notifyListeners();
   }
 
   void _startKeepAlive() {
@@ -346,6 +383,14 @@ class ObdBackgroundService extends ChangeNotifier {
           _longFuelTrim = _longFuelTrimPercent!.toStringAsFixed(1);
         }
         break;
+      case '0144':
+        if (bytes.length >= 4 && bytes[0] == 0x41 && bytes[1] == 0x44) {
+          final lambda = ((bytes[2] * 256) + bytes[3]) / 32768.0;
+          if (lambda.isFinite && lambda >= 0.5 && lambda <= 2.0) {
+            _lambdaValue = lambda;
+          }
+        }
+        break;
       case '0111':
         if (bytes.length >= 3 && bytes[0] == 0x41 && bytes[1] == 0x11) {
           _throttle = (bytes[2] * 100 / 255).toStringAsFixed(1);
@@ -383,11 +428,14 @@ class ObdBackgroundService extends ChangeNotifier {
     const fuelDensityGramsPerLiter = 740.0;
     final trim = ((_shortFuelTrimPercent ?? 0) + (_longFuelTrimPercent ?? 0))
         .clamp(-25.0, 25.0);
+    final lambda = _lambdaValue;
     double fuelMassGramsPerSecond;
     if (_mafGramsPerSecond != null && _mafGramsPerSecond! > 0) {
-      fuelMassGramsPerSecond =
-          _mafGramsPerSecond! / stoichAfr * (1 + trim / 100);
-      _consumptionSource = 'MAF + trims (gasolina)';
+      fuelMassGramsPerSecond = _mafGramsPerSecond! /
+          stoichAfr *
+          (lambda != null ? 1 / lambda : (1 + trim / 100));
+      _consumptionSource =
+          lambda != null ? 'MAF + lambda (gasolina)' : 'MAF + trims (gasolina)';
     } else {
       if (intakeTemperature == null || mapKpa == null || mapKpa <= 0) {
         return;
@@ -397,9 +445,12 @@ class ObdBackgroundService extends ChangeNotifier {
           volumetricEfficiency *
           rpm /
           (120 * 0.287 * (intakeTemperature + 273.15));
-      fuelMassGramsPerSecond =
-          airMassGramsPerSecond / stoichAfr * (1 + trim / 100);
-      _consumptionSource = 'MAP + IAT + trims (gasolina)';
+      fuelMassGramsPerSecond = airMassGramsPerSecond /
+          stoichAfr *
+          (lambda != null ? 1 / lambda : (1 + trim / 100));
+      _consumptionSource = lambda != null
+          ? 'MAP + lambda (gasolina)'
+          : 'MAP + IAT + trims (gasolina)';
     }
     final litersPerHour =
         fuelMassGramsPerSecond * 3600 / fuelDensityGramsPerLiter;

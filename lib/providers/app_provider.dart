@@ -118,7 +118,6 @@ class AppProvider extends ChangeNotifier {
   double? _lastGpsLatitude;
   double? _lastGpsLongitude;
   double? _lastGpsHeading;
-  Timer? _startupCareTimer;
   Timer? _thirtyMinuteTripTimer;
   Timer? _gpsWatchdogTimer;
   Timer? _smartGpsStartTimer;
@@ -335,6 +334,7 @@ class AppProvider extends ChangeNotifier {
   double get selectedConsumption => isAdaptiveMode
       ? adaptiveConsumption
       : (isCityMode ? _cityConsumption : _tripConsumption);
+
   /// Média real calculada pelo OBD. Não usa o consumo manual do abastecimento.
   double? get averageConsumption {
     final value = _obdAdaptiveAverage;
@@ -346,9 +346,10 @@ class AppProvider extends ChangeNotifier {
   String get consumptionSource =>
       ObdBackgroundService.instance.consumptionSource;
   String get fuelRate => ObdBackgroundService.instance.fuelRate;
-  double? get obdDistanceSinceBaseline => _activeTrip == null || _obdBaselineDistanceKm == null
-      ? null
-      : _activeTrip!.distanceTraveled - _obdBaselineDistanceKm!;
+  double? get obdDistanceSinceBaseline =>
+      _activeTrip == null || _obdBaselineDistanceKm == null
+          ? null
+          : _activeTrip!.distanceTraveled - _obdBaselineDistanceKm!;
   double get obdEcuFuelConsumed => _ecuFuelConsumedSinceBaseline;
   double? get obdLastSampleSeconds => _lastEcuIntervalSeconds;
   double get adaptiveConsumption {
@@ -518,7 +519,6 @@ class AppProvider extends ChangeNotifier {
     await _restoreLastOdometer();
     _syncTripAlertState();
     await _audio.playStartupGreeting();
-    _scheduleStartupCareAudio();
     _scheduleThirtyMinuteTripAudio();
 
     _isLoading = false;
@@ -721,9 +721,6 @@ class AppProvider extends ChangeNotifier {
     if (_disposed) return;
     final normalized = _normalizeVoiceCommand(command);
 
-    final routed = await _tryActivateVoiceNavigation(normalized);
-    if (routed) return;
-
     final trip = _activeTrip;
     if (trip == null) {
       await _audio.playAssistantFallback();
@@ -773,12 +770,21 @@ class AppProvider extends ChangeNotifier {
       final origin = await _currentNavigationOrigin();
       final city = _navigationCityName(map, origin);
       final places = await _mapService.loadPlaces();
-      final destination = _findOfflineVoiceDestination(
+      final offlineDestination = _findOfflineVoiceDestination(
         query,
         map,
         places,
         city,
       );
+      final fixedDestination = _detectVoiceDestination(normalized);
+      final destination = offlineDestination ??
+          (fixedDestination == null
+              ? null
+              : MapDestination(
+                  name: fixedDestination.name,
+                  position: fixedDestination.position,
+                  kind: fixedDestination.kind,
+                ));
       if (destination == null) return null;
 
       final hasExactAddress = destination.kind != 'endereco' ||
@@ -939,57 +945,6 @@ class AppProvider extends ChangeNotifier {
       }
     }
     return nearestMeters <= 45000 ? nearest : mapName;
-  }
-
-  Future<bool> _tryActivateVoiceNavigation(String normalized) async {
-    if (_disposed) return false;
-    final destination = _detectVoiceDestination(normalized);
-    if (destination == null) return false;
-
-    _statusMessage = 'Calculando rota para ${destination.name}...';
-    notifyListeners();
-
-    final origin = await _currentNavigationOrigin();
-    if (origin == null) {
-      _statusMessage = 'Aguardando GPS para calcular rota';
-      notifyListeners();
-      return true;
-    }
-
-    try {
-      final map = await _mapService.loadCurrentMap();
-      final calculator = OfflineRouteCalculator(map);
-      final route = calculator.calculate(
-        origin,
-        destination.position,
-      );
-
-      if (route == null) {
-        _statusMessage = 'Rota indisponivel para ${destination.name}';
-        notifyListeners();
-        return true;
-      }
-
-      _activeNavigationRoute = route;
-      _activeNavigationMap = map;
-      _activeNavigationCalculator = calculator;
-      _lastNavigationRerouteAt = DateTime.now();
-      _activeNavigationDestination = MapDestination(
-        name: destination.name,
-        position: destination.position,
-        kind: destination.kind,
-      );
-      _statusMessage = 'Rota para ${destination.name} ativa';
-      notifyListeners();
-      await _audio.playAssistantFiles(destination.responseFiles());
-      return true;
-    } catch (error) {
-      debugPrint('[VoiceAssistant] route error for ${destination.id}: $error');
-      _statusMessage =
-          'Nao foi possivel calcular rota para ${destination.name}';
-      notifyListeners();
-      return true;
-    }
   }
 
   Future<Offset?> _currentNavigationOrigin() async {
@@ -1979,14 +1934,6 @@ class AppProvider extends ChangeNotifier {
         DateTime.now().difference(_activeTrip!.createdAt).inMinutes >= 30;
   }
 
-  void _scheduleStartupCareAudio() {
-    _startupCareTimer?.cancel();
-    _startupCareTimer = Timer(const Duration(minutes: 1), () {
-      if (_disposed) return;
-      _audio.playStartupCare();
-    });
-  }
-
   void _scheduleThirtyMinuteTripAudio() {
     _thirtyMinuteTripTimer?.cancel();
 
@@ -2139,7 +2086,6 @@ class AppProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ObdBackgroundService.instance.removeListener(_onObdFuelChanged);
-    _startupCareTimer?.cancel();
     _thirtyMinuteTripTimer?.cancel();
     _gpsWatchdogTimer?.cancel();
     _smartGpsStartTimer?.cancel();

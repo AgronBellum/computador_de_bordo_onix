@@ -79,6 +79,10 @@ class ObdCommandResult {
 class ObdService {
   static const MethodChannel _channel = MethodChannel('onyx_gps/obd_bluetooth');
 
+  // A conexao Bluetooth e unica: todas as instancias compartilham esta fila.
+  static Future<void> _commandQueue = Future<void>.value();
+  static DateTime? _lastCommandFinishedAt;
+  static const _minimumCommandGap = Duration(milliseconds: 250);
   static bool _busy = false;
   bool _stopped = false;
 
@@ -196,6 +200,28 @@ class ObdService {
     String command, {
     Duration timeout = const Duration(seconds: 3),
   }) async {
+    final task = _commandQueue.then((_) async {
+      final lastFinished = _lastCommandFinishedAt;
+      if (lastFinished != null) {
+        final remaining =
+            _minimumCommandGap - DateTime.now().difference(lastFinished);
+        if (!remaining.isNegative && remaining > Duration.zero) {
+          await Future<void>.delayed(remaining);
+        }
+      }
+      return _sendCommandNow(command, timeout: timeout);
+    });
+    _commandQueue = task.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return task;
+  }
+
+  Future<ObdCommandResult> _sendCommandNow(
+    String command, {
+    required Duration timeout,
+  }) async {
     if (_stopped) {
       return ObdCommandResult(
         command: command,
@@ -236,6 +262,7 @@ class ObdService {
       );
     } finally {
       _busy = false;
+      _lastCommandFinishedAt = DateTime.now();
     }
   }
 

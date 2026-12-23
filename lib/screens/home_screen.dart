@@ -14,6 +14,8 @@ import '../providers/app_provider.dart';
 import '../services/offline_map_service.dart';
 import '../services/offline_voice_service.dart';
 import '../services/app_update_service.dart';
+import '../services/navigation_launcher.dart';
+import '../widgets/navigation_choice_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -907,32 +909,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           debugPrint('[VoiceAssistant] TTS unavailable: $error');
         }
         if (!mounted) return;
-        final confirmed = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Abrir rota no mapa?'),
-            content: Text(
-              '${routeRequest.destination.name}\n\n'
-              'Cidade considerada: ${routeRequest.city}.$approximateNote',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('CANCELAR'),
-              ),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                icon: const Icon(Icons.map_outlined),
-                label: const Text('ABRIR MAPA'),
-              ),
-            ],
-          ),
+        final choice = await showNavigationChoiceDialog(
+          context,
+          destination: routeRequest.destination,
+          details: 'Cidade considerada: ${routeRequest.city}.$approximateNote',
         );
-        if (confirmed == true && mounted) {
+        if (choice == NavigationChoice.inApp && mounted) {
           final activated = await provider.activateVoiceRoute(routeRequest);
           if (activated && mounted) {
             await Navigator.pushNamed(context, '/offlineMap');
+          }
+        } else if (choice != null && mounted) {
+          final opened = await NavigationLauncher.openExternal(
+            choice,
+            routeRequest.destination,
+          );
+          if (!opened && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                  content: Text(
+                      'Não foi possível abrir o aplicativo de navegação.')),
+            );
           }
         }
         return;

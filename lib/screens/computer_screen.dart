@@ -132,6 +132,7 @@ class _ComputerScreenState extends State<ComputerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _background.addListener(_syncBackgroundObd);
     _initBluetooth();
   }
 
@@ -156,7 +157,6 @@ class _ComputerScreenState extends State<ComputerScreen>
   void _syncBackgroundObd() {
     if (!mounted) return;
     final background = _background;
-    if (!background.connected && !background.communicating) return;
     setState(() {
       _connected = background.connected;
       _communicating = background.communicating;
@@ -248,7 +248,7 @@ class _ComputerScreenState extends State<ComputerScreen>
           ..addAll(_automaticPidSequence);
       });
       _startKeepAlive();
-      _startPollingIfNeeded();
+      await _background.resumeExistingSession();
       _appendLog('SYS', 'Sessão Bluetooth nativa mantida; sem reconectar');
       return true;
     } catch (error) {
@@ -448,28 +448,9 @@ class _ComputerScreenState extends State<ComputerScreen>
   }
 
   void _startKeepAlive() {
+    // O keep-alive e exclusivo do servico central, junto com a fila de PIDs.
     _keepAliveTimer?.cancel();
-    _keepAliveTimer = Timer.periodic(const Duration(seconds: 18), (_) async {
-      if (!_connected || _communicating || _stopping) return;
-      if (_enabledPidCommands.isNotEmpty) return;
-
-      final result = await _obd.sendCommand(
-        'AT',
-        timeout: const Duration(seconds: 3),
-      );
-      if (!mounted) return;
-      if (result.success && result.response.trim().isNotEmpty) {
-        _appendLog('RX', 'keep-alive OK');
-        return;
-      }
-
-      setState(() {
-        _connected = false;
-        _connectionStatus = 'ELM327 caiu no keep-alive';
-      });
-      _stopKeepAlive();
-      _appendLog('ERR', result.error ?? 'Falha no keep-alive');
-    });
+    _keepAliveTimer = null;
   }
 
   void _stopKeepAlive() {
@@ -623,7 +604,6 @@ class _ComputerScreenState extends State<ComputerScreen>
           ? 'Sem PIDs para leitura contínua'
           : 'Leitura OBDII ativa e persistente';
     });
-    _startPollingIfNeeded();
     _appendLog('SYS', 'PIDs ativos: ${enabled.join(', ')}');
   }
 
@@ -722,21 +702,10 @@ class _ComputerScreenState extends State<ComputerScreen>
   }
 
   void _startPollingIfNeeded() {
+    // A leitura contínua é exclusiva do ObdBackgroundService. Manter um
+    // segundo timer nesta tela fazia os dois leitores disputarem o ELM327.
     _pollTimer?.cancel();
-    if (_enabledPidCommands.isEmpty || !_connected) return;
-
-    var index = 0;
-    _pollTimer = Timer.periodic(Duration(milliseconds: _intervalMs), (_) async {
-      if (_communicating || _enabledPidCommands.isEmpty || !_connected) return;
-      final commands = _enabledPidCommands.toList(growable: false);
-      final command = commands[index % commands.length];
-      index++;
-      setState(() => _communicating = true);
-      await _sendOnce(command);
-      if (mounted) {
-        setState(() => _communicating = false);
-      }
-    });
+    _pollTimer = null;
   }
 
   Future<void> _toggleCommand(_ObdCommandSpec spec, bool value) async {
@@ -778,7 +747,7 @@ class _ComputerScreenState extends State<ComputerScreen>
         _enabledPidCommands.remove(spec.command);
       }
     });
-    _startPollingIfNeeded();
+    _background.setPidEnabled(spec.command, value);
   }
 
   void _applyResponse(String command, String response) {
@@ -1770,7 +1739,8 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                                         minLabel: '0',
                                         midLabel: '50',
                                         maxLabel: '100',
-                                        percent: _ProGaugeMath.ratio(load, 0, 100),
+                                        percent:
+                                            _ProGaugeMath.ratio(load, 0, 100),
                                         accent: _green,
                                         colors: colors,
                                         phone: phone,
@@ -1810,7 +1780,6 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                                   value: fuel,
                                   litersLabel: fuelLiters,
                                   percent: _ProGaugeMath.ratio(fuel, 0, 100),
-                                  accent: fuelAccent,
                                   colors: colors,
                                   phone: phone,
                                 ),
@@ -1824,8 +1793,7 @@ class _ProfessionalGaugePanel extends StatelessWidget {
                                   unit: 'km/L média',
                                   minLabel: '0',
                                   midLabel: '12,5',
-                                  maxLabel:
-                                      '25',
+                                  maxLabel: '25',
                                   percent: _ProGaugeMath.ratio(
                                       averageConsumption, 0, 25),
                                   accent: const Color(0xFF22D7F2),
@@ -1893,17 +1861,20 @@ class _ObdDiagnosticCard extends StatelessWidget {
     final average = provider.averageConsumption;
     return _ProGlassCard(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(phone ? 14 : 10, phone ? 10 : 7,
-            phone ? 14 : 10, phone ? 8 : 6),
+        padding: EdgeInsets.fromLTRB(
+            phone ? 14 : 10, phone ? 10 : 7, phone ? 14 : 10, phone ? 8 : 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
               Icon(Icons.bug_report, color: _amber, size: phone ? 22 : 17),
               const SizedBox(width: 7),
-              Expanded(child: Text('DIAGNÓSTICO MÉDIA OBD', style: TextStyle(
-                color: colors.secondaryText, fontSize: phone ? 13 : 10,
-                fontWeight: FontWeight.w900))),
+              Expanded(
+                  child: Text('DIAGNÓSTICO MÉDIA OBD',
+                      style: TextStyle(
+                          color: colors.secondaryText,
+                          fontSize: phone ? 13 : 10,
+                          fontWeight: FontWeight.w900))),
               Switch(
                 value: showEngineLoad,
                 onChanged: onToggle,
@@ -1912,10 +1883,13 @@ class _ObdDiagnosticCard extends StatelessWidget {
             ]),
             const Spacer(),
             Text('Distância: ${_n(distance, 2)} km', style: _style()),
-            Text('Intervalo: ${_n(provider.obdLastSampleSeconds, 1)} s', style: _style()),
+            Text('Intervalo: ${_n(provider.obdLastSampleSeconds, 1)} s',
+                style: _style()),
             Text('L/h: ${provider.fuelRate}', style: _style()),
-            Text('Litros ECU: ${_n(provider.obdEcuFuelConsumed, 4)} L', style: _style()),
-            Text('Média OBD: ${_n(average, 1)} km/L', style: _style(accent: _amber)),
+            Text('Litros ECU: ${_n(provider.obdEcuFuelConsumed, 4)} L',
+                style: _style()),
+            Text('Média OBD: ${_n(average, 1)} km/L',
+                style: _style(accent: _amber)),
           ],
         ),
       ),
@@ -2045,7 +2019,6 @@ class _ProFuelCard extends StatelessWidget {
     required this.value,
     required this.litersLabel,
     required this.percent,
-    required this.accent,
     required this.colors,
     required this.phone,
   });
@@ -2053,104 +2026,124 @@ class _ProFuelCard extends StatelessWidget {
   final String value;
   final String litersLabel;
   final double percent;
-  final Color accent;
   final _ComputerColors colors;
   final bool phone;
 
   @override
   Widget build(BuildContext context) {
+    final normalizedPercent = percent.clamp(0.0, 1.0).toDouble();
+    final filledSegments = (normalizedPercent * 12).round().clamp(0, 12);
+    final levelColor = _fuelLevelColor(normalizedPercent);
+
     return _ProGlassCard(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: Align(
-              alignment: Alignment.bottomLeft,
-              child: FractionallySizedBox(
-                widthFactor: percent.clamp(0.0, 1.0),
-                heightFactor: 0.62,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: accent.withOpacity(0.32),
-                    borderRadius: const BorderRadius.only(
-                      topRight: Radius.circular(18),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(phone ? 28 : 18, phone ? 22 : 15,
-                phone ? 104 : 74, phone ? 18 : 13),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(phone ? 28 : 18, phone ? 22 : 15,
+            phone ? 104 : 74, phone ? 18 : 13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.local_gas_station,
-                        color: accent, size: phone ? 31 : 24),
-                    SizedBox(width: phone ? 18 : 12),
-                    Expanded(
-                      child: Text(
-                        'NIVEL DE COMBUSTIVEL',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: colors.secondaryText,
-                          fontSize: phone ? 20 : 15,
-                          height: 1.05,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
+                Icon(Icons.local_gas_station,
+                    color: levelColor, size: phone ? 31 : 24),
+                SizedBox(width: phone ? 18 : 12),
+                Expanded(
+                  child: Text(
+                    'NIVEL DE COMBUSTIVEL',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.secondaryText,
+                      fontSize: phone ? 20 : 15,
+                      height: 1.05,
+                      fontWeight: FontWeight.w900,
                     ),
-                  ],
-                ),
-                const Spacer(),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        value,
-                        style: TextStyle(
-                          color: colors.primaryText,
-                          fontSize: value == '--'
-                              ? (phone ? 46 : 34)
-                              : (phone ? 42 : 31),
-                          height: 0.86,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      SizedBox(width: phone ? 10 : 7),
-                      Padding(
-                        padding: EdgeInsets.only(bottom: phone ? 9 : 6),
-                        child: Text('%',
-                            style: TextStyle(
-                                color: colors.secondaryText,
-                                fontSize: phone ? 20 : 15,
-                                fontWeight: FontWeight.w900)),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: phone ? 17 : 11),
-                Text(
-                  litersLabel.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.secondaryText,
-                    fontSize: phone ? 16 : 12,
-                    fontWeight: FontWeight.w900,
                   ),
                 ),
               ],
             ),
-          ),
-        ],
+            const Spacer(),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    value,
+                    style: TextStyle(
+                      color: colors.primaryText,
+                      fontSize:
+                          value == '--' ? (phone ? 46 : 34) : (phone ? 42 : 31),
+                      height: 0.86,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  SizedBox(width: phone ? 10 : 7),
+                  Padding(
+                    padding: EdgeInsets.only(bottom: phone ? 9 : 6),
+                    child: Text('%',
+                        style: TextStyle(
+                            color: colors.secondaryText,
+                            fontSize: phone ? 20 : 15,
+                            fontWeight: FontWeight.w900)),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(height: phone ? 17 : 11),
+            Text(
+              litersLabel.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: colors.secondaryText,
+                fontSize: phone ? 16 : 12,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            SizedBox(height: phone ? 14 : 10),
+            Row(
+              children: List.generate(12, (index) {
+                final filled = index < filledSegments;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: index == 11 ? 0 : 4),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      height: phone ? 18 : 13,
+                      decoration: BoxDecoration(
+                        color: filled ? levelColor : const Color(0xFF3A1E2A),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: filled
+                              ? levelColor.withValues(alpha: 0.95)
+                              : const Color(0xFFFF4D5D).withValues(alpha: 0.42),
+                          width: 1,
+                        ),
+                        boxShadow: filled
+                            ? [
+                                BoxShadow(
+                                  color: levelColor.withValues(alpha: 0.34),
+                                  blurRadius: 8,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Color _fuelLevelColor(double value) {
+    if (value >= 0.66) return const Color(0xFF35E878);
+    if (value >= 0.33) return const Color(0xFFFFC857);
+    return const Color(0xFFFF4D5D);
   }
 }
 

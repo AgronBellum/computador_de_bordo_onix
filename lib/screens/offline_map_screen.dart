@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../models/offline_map.dart';
 import '../providers/app_provider.dart';
 import '../services/offline_map_service.dart';
+import '../services/navigation_launcher.dart';
+import '../widgets/navigation_choice_dialog.dart';
 
 class OfflineMapScreen extends StatefulWidget {
   const OfflineMapScreen({super.key});
@@ -218,6 +220,20 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       return;
     }
 
+    final choice = await showNavigationChoiceDialog(
+      context,
+      destination: destination,
+    );
+    if (!mounted || choice == null) return;
+    if (choice != NavigationChoice.inApp) {
+      final opened = await NavigationLauncher.openExternal(choice, destination);
+      if (!opened && mounted) {
+        setState(() =>
+            _message = 'Não foi possível abrir o aplicativo de navegação');
+      }
+      return;
+    }
+
     final map = _map;
     final origin = _origin(provider);
     if (map == null || origin == null) {
@@ -368,6 +384,27 @@ class _OfflineMapScreenState extends State<OfflineMapScreen> {
       position: best.position,
       kind: 'posto',
     );
+
+    final choice = await showNavigationChoiceDialog(
+      context,
+      destination: destination,
+    );
+    if (!mounted || choice == null) {
+      if (mounted) setState(() => _routing = false);
+      return;
+    }
+    if (choice != NavigationChoice.inApp) {
+      setState(() {
+        _routing = false;
+        _message = 'Abrindo navegação externa...';
+      });
+      final opened = await NavigationLauncher.openExternal(choice, destination);
+      if (!opened && mounted) {
+        setState(() =>
+            _message = 'Não foi possível abrir o aplicativo de navegação');
+      }
+      return;
+    }
 
     setState(() {
       _routing = false;
